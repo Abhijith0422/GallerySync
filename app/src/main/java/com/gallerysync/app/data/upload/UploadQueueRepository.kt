@@ -405,6 +405,22 @@ object UploadQueueRepository {
     }
 
     /**
+     * Cancels active queue items, deletes pending/in-progress entries,
+     * and returns unbacked photos to HOLDING state so only new photos can sync.
+     */
+    suspend fun clearActiveQueue(
+        database: WhDatabase = DbHolder.database
+    ): Int = withContext(Dispatchers.IO) {
+        val uploadQueueDao = database.uploadQueueDao()
+        val photoDao = database.photoDao()
+
+        database.withTransaction {
+            photoDao.markAllUnverifiedAsHolding()
+            uploadQueueDao.deleteActiveQueue()
+        }
+    }
+
+    /**
      * Flow of all upload queue entries for UI display.
      */
     fun getAllFlow(database: WhDatabase = DbHolder.database): Flow<List<UploadQueue>> {

@@ -230,6 +230,22 @@ class ManageUploadsViewModel @JvmOverloads constructor(
         clearSelection()
     }
 
+    fun clearActiveQueue() {
+        scope.launch(Dispatchers.IO) {
+            try {
+                workManager?.cancelAllWorkByTag("manual_backup")
+                workManager?.cancelAllWorkByTag("instant_upload")
+                workManager?.cancelUniqueWork(WorkModule.PERIODIC_PHOTO_BACKUP_WORK)
+                workManager?.cancelUniqueWork("InstantPhotoBackupWork")
+                workManager?.cancelUniqueWork("ScheduledRetryBackupWork")
+            } catch (e: Exception) {
+                Log.e("ManageUploadsVM", "Error cancelling work", e)
+            }
+            UploadQueueRepository.clearActiveQueue()
+            WorkModule.PeriodicBackup.enqueue(forceUpdate = true, onlySchedule = true)
+        }
+    }
+
     // Refresh state
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()

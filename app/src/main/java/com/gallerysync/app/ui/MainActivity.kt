@@ -35,6 +35,8 @@ import com.gallerysync.app.data.mediastore.MediaStoreContentObserver
 import com.gallerysync.app.ui.theme.AppTheme
 import com.gallerysync.app.utils.NotificationHelper
 import com.gallerysync.app.workers.WorkModule
+import androidx.work.WorkManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -48,9 +50,14 @@ class MainActivity : ComponentActivity() {
         else -> ScreenFlow.Main.route
     }
 
+    companion object {
+        const val ACTION_CLEAR_QUEUE_SYNC_NEW_ONLY = "com.gallerysync.app.ACTION_CLEAR_QUEUE_SYNC_NEW_ONLY"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        handleIntent(intent)
 
         // Initialize notification channels
         NotificationHelper.createNotificationChannels(this)
@@ -218,6 +225,29 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (e: Exception) {
                 Log.e("MainActivity", "Error initializing cloud photo sync", e)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action == ACTION_CLEAR_QUEUE_SYNC_NEW_ONLY) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val now = System.currentTimeMillis()
+                Preferences.setSyncMode(Preferences.SYNC_MODE_NEW_ONLY)
+                Preferences.setSyncNewOnlyTimestamp(now)
+                try {
+                    WorkManager.getInstance(this@MainActivity).cancelAllWorkByTag("manual_backup")
+                    WorkManager.getInstance(this@MainActivity).cancelAllWorkByTag("instant_upload")
+                } catch (_: Exception) {}
+                WorkModule.PeriodicBackup.cancel()
+                val clearedCount = com.gallerysync.app.data.upload.UploadQueueRepository.clearActiveQueue()
+                WorkModule.PeriodicBackup.enqueue(forceUpdate = true, onlySchedule = true)
+                Log.i("MainActivity", "ACTION_CLEAR_QUEUE_SYNC_NEW_ONLY completed: cleared $clearedCount active items, syncNewOnlyTimestamp=$now")
             }
         }
     }

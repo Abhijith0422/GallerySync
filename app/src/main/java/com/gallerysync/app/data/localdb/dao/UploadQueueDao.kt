@@ -96,6 +96,12 @@ interface UploadQueueDao {
     @Query("DELETE FROM upload_queue WHERE status IN ('DONE', 'COMPLETED')")
     suspend fun deleteCompleted(): Int
 
+    @Query("DELETE FROM upload_queue WHERE status IN ('PENDING', 'IN_PROGRESS', 'RETRY_WAIT')")
+    suspend fun deleteActiveQueue(): Int
+
+    @Query("DELETE FROM upload_queue")
+    suspend fun deleteAll(): Int
+
     @Query("SELECT * FROM upload_queue ORDER BY createdAt DESC")
     suspend fun getAll(): List<UploadQueue>
 

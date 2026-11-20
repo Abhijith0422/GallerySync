@@ -44,6 +44,7 @@ import com.gallerysync.app.utils.Constants
 import com.gallerysync.app.utils.MetadataConfig
 import com.gallerysync.app.utils.toastFromMainThread
 import com.gallerysync.app.workers.WorkModule
+import com.gallerysync.app.data.upload.UploadQueueRepository
 import com.gallerysync.app.data.mediastore.AlbumInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -553,14 +554,23 @@ fun SettingsScreen(modifier: Modifier = Modifier.clip(RoundedCornerShape(32.dp))
                                     }
                                     Surface(
                                         onClick = {
+                                            val now = System.currentTimeMillis()
                                             Preferences.setSyncMode(Preferences.SYNC_MODE_NEW_ONLY)
-                                            Preferences.setSyncNewOnlyTimestamp(System.currentTimeMillis())
+                                            Preferences.setSyncNewOnlyTimestamp(now)
                                             currentSyncMode = "Only new photos"
                                             isAutoPhotoBackupEnabled = true
                                             Preferences.edit { putBoolean(Preferences.isAutoBackupEnabledKey, true) }
-                                            WorkModule.PeriodicBackup.enqueue()
+                                            scope.launch(Dispatchers.IO) {
+                                                try {
+                                                    WorkManager.getInstance(context).cancelAllWorkByTag("manual_backup")
+                                                    WorkManager.getInstance(context).cancelAllWorkByTag("instant_upload")
+                                                } catch (_: Exception) {}
+                                                WorkModule.PeriodicBackup.cancel()
+                                                UploadQueueRepository.clearActiveQueue()
+                                                WorkModule.PeriodicBackup.enqueue(onlySchedule = true)
+                                            }
                                             showSyncModeChoiceDialog = false
-                                            scope.launch { context.toastFromMainThread("Periodic backup enabled — new photos only") }
+                                            scope.launch { context.toastFromMainThread("Queue cleared. Only new photos will sync.") }
                                         },
                                         shape = RoundedCornerShape(16.dp),
                                         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -612,6 +622,42 @@ fun SettingsScreen(modifier: Modifier = Modifier.clip(RoundedCornerShape(32.dp))
                             }
                         )
                     }
+
+                    SettingsDialogItem(
+                        icon = Icons.Rounded.Sync,
+                        title = "Sync Scope",
+                        subtitle = "Choose what media to backup automatically",
+                        currentValue = currentSyncMode,
+                        options = listOf("All photos" to Preferences.SYNC_MODE_ALL, "Only new photos" to Preferences.SYNC_MODE_NEW_ONLY),
+                        enabled = isAutoPhotoBackupEnabled,
+                        onValueChange = { value ->
+                            if (value == Preferences.SYNC_MODE_NEW_ONLY) {
+                                val now = System.currentTimeMillis()
+                                Preferences.setSyncMode(Preferences.SYNC_MODE_NEW_ONLY)
+                                Preferences.setSyncNewOnlyTimestamp(now)
+                                currentSyncMode = "Only new photos"
+                                scope.launch(Dispatchers.IO) {
+                                    try {
+                                        WorkManager.getInstance(context).cancelAllWorkByTag("manual_backup")
+                                        WorkManager.getInstance(context).cancelAllWorkByTag("instant_upload")
+                                    } catch (_: Exception) {}
+                                    WorkModule.PeriodicBackup.cancel()
+                                    UploadQueueRepository.clearActiveQueue()
+                                    WorkModule.PeriodicBackup.enqueue(forceUpdate = true, onlySchedule = true)
+                                }
+                                scope.launch { context.toastFromMainThread("Queue cleared. Only new photos will sync.") }
+                            } else {
+                                Preferences.setSyncMode(Preferences.SYNC_MODE_ALL)
+                                Preferences.setSyncNewOnlyTimestamp(0L)
+                                currentSyncMode = "All photos"
+                                scope.launch(Dispatchers.IO) {
+                                    val released = DbHolder.database.photoDao().releaseAllHoldingToPending()
+                                    WorkModule.PeriodicBackup.enqueue(forceUpdate = true)
+                                }
+                                scope.launch { context.toastFromMainThread("Syncing all photos enabled.") }
+                            }
+                        }
+                    )
 
                     SettingsDialogItem(
                         icon = Icons.Rounded.AccessTime,
