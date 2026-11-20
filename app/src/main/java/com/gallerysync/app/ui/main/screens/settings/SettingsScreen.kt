@@ -513,7 +513,11 @@ fun SettingsScreen(modifier: Modifier = Modifier.clip(RoundedCornerShape(32.dp))
                                             currentSyncMode = "All photos"
                                             isAutoPhotoBackupEnabled = true
                                             Preferences.edit { putBoolean(Preferences.isAutoBackupEnabledKey, true) }
-                                            WorkModule.PeriodicBackup.enqueue()
+                                            scope.launch(Dispatchers.IO) {
+                                                val releasedCount = DbHolder.database.photoDao().releaseAllHoldingToPending()
+                                                android.util.Log.i("SettingsScreen", "Released $releasedCount holding photos to pending for Sync All Photos")
+                                                WorkModule.PeriodicBackup.enqueue()
+                                            }
                                             showSyncModeChoiceDialog = false
                                             scope.launch { context.toastFromMainThread("Periodic backup enabled") }
                                         },
@@ -624,7 +628,14 @@ fun SettingsScreen(modifier: Modifier = Modifier.clip(RoundedCornerShape(32.dp))
                             val selectedLabel = listOf("Daily" to "1", "Weekly" to "7", "Biweekly" to "14", "Monthly" to "30")
                                 .find { it.second == value }?.first ?: "Weekly"
                             currentInterval = selectedLabel
-                            WorkModule.PeriodicBackup.enqueue(forceUpdate = true)
+                            if (Preferences.getSyncMode() == Preferences.SYNC_MODE_ALL) {
+                                scope.launch(Dispatchers.IO) {
+                                    DbHolder.database.photoDao().releaseAllHoldingToPending()
+                                    WorkModule.PeriodicBackup.enqueue(forceUpdate = true)
+                                }
+                            } else {
+                                WorkModule.PeriodicBackup.enqueue(forceUpdate = true)
+                            }
                         }
                     )
 

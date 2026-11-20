@@ -97,7 +97,6 @@ object WorkModule {
                         workDataOf(PeriodicPhotoBackupWorker.KEY_COMPRESSION_THRESHOLD to 1024 * 50L)
                     )
                     .setConstraints(getConstraints(isManual = false))
-                    .setInitialDelay(Duration.ofDays(1))
                     .setBackoffCriteria(
                         backoffPolicy = BackoffPolicy.LINEAR,
                         duration = Duration.ofMinutes(40)

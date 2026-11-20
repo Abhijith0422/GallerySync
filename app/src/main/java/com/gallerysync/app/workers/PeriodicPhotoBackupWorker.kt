@@ -73,10 +73,17 @@ class PeriodicPhotoBackupWorker(
 
             val photoDao = DbHolder.database.photoDao()
 
+            val syncMode = Preferences.getSyncMode()
+            if (syncMode == Preferences.SYNC_MODE_ALL) {
+                val released = photoDao.releaseAllHoldingToPending()
+                if (released > 0) {
+                    Log.i("PeriodicBackup", "Sync mode is ALL: Released $released holding photos to pending")
+                }
+            }
+
             // 2. Discover pending media items adhering to user sync preferences and folder exclusions
             val allPending = photoDao.getAllPendingUpload()
             val excludedBucketNames = Preferences.getExcludedBucketNames()
-            val syncMode = Preferences.getSyncMode()
             val newOnlyTimestamp = Preferences.getSyncNewOnlyTimestamp()
 
             val pendingPhotos = when {
