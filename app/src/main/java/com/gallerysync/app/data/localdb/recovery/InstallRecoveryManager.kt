@@ -337,6 +337,7 @@ object InstallRecoveryManager {
                         fileSize = manifest.media.sizeBytes,
                         uploadedAt = manifest.createdAt,
                         thumbnailCached = false,
+                        uploadType = "CHUNKED",
                         localId = manifest.backupId,
                         messageId = manifestRef.messageId,
                         contentHash = manifest.media.sha256,

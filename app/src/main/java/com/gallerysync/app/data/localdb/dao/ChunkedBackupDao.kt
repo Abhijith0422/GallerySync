@@ -65,6 +65,12 @@ interface ChunkedBackupDao {
         completedAt: Long = System.currentTimeMillis()
     ): Int
 
+    @Query("SELECT * FROM chunked_backups WHERE manifestFileId = :manifestFileId LIMIT 1")
+    suspend fun getByManifestFileId(manifestFileId: String): ChunkedBackup?
+
+    @Query("SELECT * FROM chunked_backups WHERE backupId = :id OR localId = :id OR manifestFileId = :id LIMIT 1")
+    suspend fun findMatchingBackup(id: String): ChunkedBackup?
+
     @Query("DELETE FROM chunked_backups WHERE backupId = :backupId")
     suspend fun deleteById(backupId: String): Int
 

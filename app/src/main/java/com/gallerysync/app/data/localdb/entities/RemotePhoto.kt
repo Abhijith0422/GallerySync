@@ -46,10 +46,12 @@ data class RemotePhoto(
 ) : Parcelable {
 
     fun toPhoto(): Photo = Photo(
-        localId = "",
+        localId = localId ?: "",
         remoteId = remoteId,
         photoType = photoType,
         pathUri = "",
+        contentHash = contentHash,
+        previewRemoteId = previewRemoteId,
         mediaType = mediaType,
         width = width,
         height = height,

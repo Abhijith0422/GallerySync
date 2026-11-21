@@ -400,6 +400,7 @@ class PeriodicPhotoBackupWorker(
                                                     fileSize = rawSourceSize,
                                                     uploadedAt = System.currentTimeMillis(),
                                                     thumbnailCached = false,
+                                                    uploadType = "CHUNKED",
                                                     localId = current.localId,
                                                     messageId = manifestRes.manifestReference.messageId,
                                                     contentHash = hash,

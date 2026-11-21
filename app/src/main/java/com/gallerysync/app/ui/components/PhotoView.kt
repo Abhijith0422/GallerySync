@@ -136,26 +136,46 @@ fun PhotoView(
     var isDirectOverHostedLimit by remember { mutableStateOf(false) }
 
     androidx.compose.runtime.LaunchedEffect(photo.localId, photo.remoteId, activeRestorationJobId) {
-        val backupId = if (photo.remoteId?.startsWith("CHUNKED_") == true) {
-            photo.remoteId.removePrefix("CHUNKED_")
-        } else {
-            photo.localId.takeIf { it.isNotBlank() }
-        }
         val (existingJob, overLimit) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val dao = DbHolder.database.videoRestorationDao()
+            val chunkedBackupDao = DbHolder.database.chunkedBackupDao()
+            val remotePhotoDao = DbHolder.database.remotePhotoDao()
+            val videoRestorationDao = DbHolder.database.videoRestorationDao()
+
+            val remotePhoto = photo.remoteId?.let { remotePhotoDao.getById(it) }
+                ?: (if (photo.localId.isNotBlank()) remotePhotoDao.getByLocalId(photo.localId) else null)
+
+            val candidateIds = listOfNotNull(
+                photo.remoteId?.removePrefix("CHUNKED_")?.takeIf { it.isNotBlank() },
+                photo.localId.takeIf { it.isNotBlank() },
+                remotePhoto?.localId?.takeIf { it.isNotBlank() },
+                remotePhoto?.remoteId?.takeIf { it.isNotBlank() }
+            ).distinct()
+
+            var chunkedBackup: com.gallerysync.app.data.localdb.entities.ChunkedBackup? = null
+            for (cid in candidateIds) {
+                chunkedBackup = chunkedBackupDao.findMatchingBackup(cid)
+                if (chunkedBackup != null) break
+            }
+
+            val isChunked = chunkedBackup != null ||
+                photo.remoteId?.startsWith("CHUNKED_") == true ||
+                remotePhoto?.uploadType == "CHUNKED" ||
+                (isVideo && (remotePhoto?.fileSize ?: 0L) > com.gallerysync.app.data.restoration.RestorationConfiguration.MAX_HOSTED_TELEGRAM_DOWNLOAD_BYTES)
+
+            val backupId = chunkedBackup?.backupId
+                ?: (if (photo.remoteId?.startsWith("CHUNKED_") == true) photo.remoteId.removePrefix("CHUNKED_") else null)
+                ?: (if (isChunked) (remotePhoto?.remoteId ?: photo.remoteId) else null)
+
             val job = if (activeRestorationJobId != null) {
-                dao.getById(activeRestorationJobId!!)
+                videoRestorationDao.getById(activeRestorationJobId!!)
             } else if (!backupId.isNullOrBlank()) {
-                dao.getByBackupId(backupId)
+                videoRestorationDao.getByBackupId(backupId)
             } else if (photo.remoteId != null) {
-                dao.getByRemoteId(photo.remoteId)
+                videoRestorationDao.getByRemoteId(photo.remoteId)
             } else {
                 null
             }
 
-            val chunkedBackup = backupId?.let { DbHolder.database.chunkedBackupDao().getById(it) }
-            val remotePhoto = photo.remoteId?.let { DbHolder.database.remotePhotoDao().getById(it) }
-            val isChunked = chunkedBackup != null || photo.remoteId?.startsWith("CHUNKED_") == true
             val size = chunkedBackup?.fileSize ?: remotePhoto?.fileSize ?: 0L
             val isOver = isVideo && !isChunked && size > com.gallerysync.app.data.restoration.RestorationConfiguration.MAX_HOSTED_TELEGRAM_DOWNLOAD_BYTES
             Pair(job, isOver)
@@ -180,26 +200,45 @@ fun PhotoView(
     ) { uri ->
         if (uri != null) {
             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                val backupId = if (photo.remoteId?.startsWith("CHUNKED_") == true) {
-                    photo.remoteId.removePrefix("CHUNKED_")
-                } else {
-                    photo.localId.takeIf { it.isNotBlank() }
+                val chunkedBackupDao = DbHolder.database.chunkedBackupDao()
+                val remotePhotoDao = DbHolder.database.remotePhotoDao()
+
+                val remotePhoto = photo.remoteId?.let { remotePhotoDao.getById(it) }
+                    ?: (if (photo.localId.isNotBlank()) remotePhotoDao.getByLocalId(photo.localId) else null)
+
+                val candidateIds = listOfNotNull(
+                    photo.remoteId?.removePrefix("CHUNKED_")?.takeIf { it.isNotBlank() },
+                    photo.localId.takeIf { it.isNotBlank() },
+                    remotePhoto?.localId?.takeIf { it.isNotBlank() },
+                    remotePhoto?.remoteId?.takeIf { it.isNotBlank() }
+                ).distinct()
+
+                var chunkedBackup: com.gallerysync.app.data.localdb.entities.ChunkedBackup? = null
+                for (cid in candidateIds) {
+                    chunkedBackup = chunkedBackupDao.findMatchingBackup(cid)
+                    if (chunkedBackup != null) break
                 }
 
-                val chunkedBackup = backupId?.let { DbHolder.database.chunkedBackupDao().getById(it) }
-                val remotePhoto = photo.remoteId?.let { DbHolder.database.remotePhotoDao().getById(it) }
+                val isChunked = chunkedBackup != null ||
+                    photo.remoteId?.startsWith("CHUNKED_") == true ||
+                    remotePhoto?.uploadType == "CHUNKED" ||
+                    (isVideo && (remotePhoto?.fileSize ?: 0L) > com.gallerysync.app.data.restoration.RestorationConfiguration.MAX_HOSTED_TELEGRAM_DOWNLOAD_BYTES)
+
+                val resolvedBackupId = chunkedBackup?.backupId
+                    ?: (if (photo.remoteId?.startsWith("CHUNKED_") == true) photo.remoteId.removePrefix("CHUNKED_") else null)
+                    ?: (if (isChunked) (remotePhoto?.remoteId ?: photo.remoteId) else null)
 
                 val fileName = chunkedBackup?.fileName ?: remotePhoto?.fileName
                     ?: "video_${photo.localId.takeIf { it.isNotBlank() } ?: System.currentTimeMillis()}.mp4"
-                val totalChunks = chunkedBackup?.totalChunks ?: 1
+                val totalChunks = chunkedBackup?.totalChunks ?: if (isChunked) 2 else 1
                 val fileSize = chunkedBackup?.fileSize ?: remotePhoto?.fileSize ?: 0L
                 val fileSha256 = chunkedBackup?.fileSha256 ?: remotePhoto?.contentHash ?: photo.contentHash ?: ""
 
                 val job = VideoRestorationManager.defaultInstance.createOrGetJob(
                     context = context,
-                    backupId = chunkedBackup?.backupId,
+                    backupId = resolvedBackupId,
                     remoteId = if (chunkedBackup == null) photo.remoteId else null,
-                    localId = photo.localId,
+                    localId = photo.localId.takeIf { it.isNotBlank() } ?: remotePhoto?.localId,
                     fileName = fileName,
                     mimeType = "video/mp4",
                     fileSize = fileSize,
@@ -551,6 +590,52 @@ fun PhotoView(
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                         Spacer(Modifier.width(6.dp))
                                         Text("Open Restored Video")
+                                    }
+                                }
+                            } else if (currentJob != null && currentJob.status == RestorationStatus.FAILED) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                Icons.Rounded.Error,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Restoration Failed",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                        if (!currentJob.lastError.isNullOrBlank()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = currentJob.lastError!!,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                            )
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        Button(
+                                            onClick = {
+                                                val suggestedName = "restored_video_${photo.localId.takeIf { it.isNotBlank() } ?: System.currentTimeMillis()}.mp4"
+                                                safLauncher.launch(suggestedName)
+                                            }
+                                        ) {
+                                            Icon(Icons.Rounded.Download, contentDescription = null)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Retry Restoration")
+                                        }
                                     }
                                 }
                             } else if (isDirectOverHostedLimit) {

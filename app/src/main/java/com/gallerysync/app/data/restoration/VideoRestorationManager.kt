@@ -96,20 +96,28 @@ class VideoRestorationManager(
         if (!backupId.isNullOrBlank()) {
             val existing = dao.getByBackupId(backupId)
             if (existing != null && existing.status != RestorationStatus.COMPLETED && existing.status != RestorationStatus.CANCELLED) {
+                if (existing.status == RestorationStatus.FAILED) {
+                    dao.updateStatus(existing.restorationId, RestorationStatus.PENDING, null)
+                    dao.updateProgress(existing.restorationId, RestorationStatus.PENDING, 0, 0L)
+                }
                 if (destinationUri != null && existing.destinationUri != destinationUri) {
                     dao.updateDestinationUri(existing.restorationId, destinationUri)
-                    return@withContext existing.copy(destinationUri = destinationUri)
+                    return@withContext existing.copy(destinationUri = destinationUri, status = RestorationStatus.PENDING)
                 }
-                return@withContext existing
+                return@withContext if (existing.status == RestorationStatus.FAILED) existing.copy(status = RestorationStatus.PENDING, lastError = null) else existing
             }
         } else if (!remoteId.isNullOrBlank()) {
             val existing = dao.getByRemoteId(remoteId)
             if (existing != null && existing.status != RestorationStatus.COMPLETED && existing.status != RestorationStatus.CANCELLED) {
+                if (existing.status == RestorationStatus.FAILED) {
+                    dao.updateStatus(existing.restorationId, RestorationStatus.PENDING, null)
+                    dao.updateProgress(existing.restorationId, RestorationStatus.PENDING, 0, 0L)
+                }
                 if (destinationUri != null && existing.destinationUri != destinationUri) {
                     dao.updateDestinationUri(existing.restorationId, destinationUri)
-                    return@withContext existing.copy(destinationUri = destinationUri)
+                    return@withContext existing.copy(destinationUri = destinationUri, status = RestorationStatus.PENDING)
                 }
-                return@withContext existing
+                return@withContext if (existing.status == RestorationStatus.FAILED) existing.copy(status = RestorationStatus.PENDING, lastError = null) else existing
             }
         }
 
@@ -633,9 +641,10 @@ class VideoRestorationManager(
         val chunkedBackupDao = database.chunkedBackupDao()
         val videoChunkDao = database.videoChunkDao()
 
-        // 1. Try resolving from local database
-        val backup = chunkedBackupDao.getById(backupId)
-        val chunks = videoChunkDao.getByBackupId(backupId)
+        // 1. Try resolving from local database (matching by backupId, localId, or manifestFileId)
+        val backup = chunkedBackupDao.findMatchingBackup(backupId)
+        val actualBackupId = backup?.backupId ?: backupId
+        val chunks = if (backup != null) videoChunkDao.getByBackupId(actualBackupId) else emptyList()
 
         if (backup != null && chunks.isNotEmpty() && chunks.size == backup.totalChunks) {
             val manifest = BackupManifest(
@@ -674,19 +683,60 @@ class VideoRestorationManager(
             return@withContext manifest
         }
 
-        // 2. Fallback: Download manifest JSON from Telegram using manifestFileId
-        val manifestFileId = backup?.manifestFileId
-        if (!manifestFileId.isNullOrBlank()) {
-            val downloadResult = catalogApi.downloadFileByFileId(botToken, manifestFileId)
+        // 2. Download manifest JSON from Telegram using candidate file IDs
+        val candidateFileIds = listOfNotNull(
+            backup?.manifestFileId,
+            backupId.takeIf { it.isNotBlank() }
+        ).distinct()
+
+        for (fileId in candidateFileIds) {
+            val downloadResult = catalogApi.downloadFileByFileId(botToken, fileId)
             val bytes = downloadResult.getOrNull()
             if (bytes != null) {
-                return@withContext try {
-                    mapper.readValue(bytes, BackupManifest::class.java)
+                try {
+                    val parsed = mapper.readValue(bytes, BackupManifest::class.java)
+                    if (parsed.format == BackupManifest.FORMAT_IDENTIFIER) {
+                        Log.i(TAG, "Successfully resolved manifest from Telegram document: fileId=$fileId, backupId=${parsed.backupId}")
+                        return@withContext parsed
+                    }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed parsing downloaded manifest JSON", e)
-                    null
+                    Log.d(TAG, "File $fileId is not a BackupManifest JSON (${e.message})")
                 }
             }
+        }
+
+        // 3. Fallback: Query channel MasterIndex for manifest reference
+        try {
+            val channelId = backup?.channelId
+                ?: Preferences.getEncryptedLong(Preferences.channelId, 0L)
+            if (channelId != 0L) {
+                val indexManager = com.gallerysync.app.data.catalog.MasterIndexManager.defaultInstance
+                val chatInfoResult = catalogApi.getChatInfo(botToken, channelId)
+                val chatInfo = chatInfoResult.getOrNull()
+                val doc = chatInfo?.pinnedMessage?.document
+                if (doc != null && (doc.fileName ?: "").contains("master_index", ignoreCase = true)) {
+                    val indexBytes = catalogApi.downloadFileByFileId(botToken, doc.fileId).getOrNull()
+                    if (indexBytes != null) {
+                        val masterIndex = mapper.readValue(indexBytes, com.gallerysync.app.data.catalog.models.MasterIndex::class.java)
+                        val allManifestRefs = indexManager.fetchAllManifests(botToken, masterIndex)
+                        val matchingRef = allManifestRefs.find {
+                            it.backupId == backupId || it.fileId == backupId || it.mediaSha256 == backupId
+                        }
+                        if (matchingRef != null && matchingRef.fileId.isNotBlank()) {
+                            val manifestBytes = catalogApi.downloadFileByFileId(botToken, matchingRef.fileId).getOrNull()
+                            if (manifestBytes != null) {
+                                val parsed = mapper.readValue(manifestBytes, BackupManifest::class.java)
+                                if (parsed.format == BackupManifest.FORMAT_IDENTIFIER) {
+                                    Log.i(TAG, "Resolved manifest from MasterIndex reference: backupId=${parsed.backupId}")
+                                    return@withContext parsed
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error looking up manifest in MasterIndex: ${e.message}")
         }
 
         null

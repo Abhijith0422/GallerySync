@@ -148,4 +148,7 @@ interface RemotePhotoDao {
 
     @Query("SELECT remoteId FROM remote_photos WHERE status = 'ACTIVE' AND topicName = :topicName")
     suspend fun getRemoteIdsByTopicName(topicName: String): List<String>
+
+    @Query("SELECT * FROM remote_photos WHERE localId = :localId LIMIT 1")
+    suspend fun getByLocalId(localId: String): RemotePhoto?
 }
