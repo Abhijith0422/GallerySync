@@ -11,6 +11,11 @@ import com.gallerysync.app.data.localdb.entities.Photo
 import com.gallerysync.app.data.localdb.entities.RemotePhoto
 import kotlinx.coroutines.flow.Flow
 
+data class TopicAlbumCount(
+    @androidx.room.ColumnInfo(name = "topicName") val topicName: String,
+    @androidx.room.ColumnInfo(name = "count") val count: Int
+)
+
 @Keep
 @Dao
 interface RemotePhotoDao {
@@ -101,6 +106,15 @@ interface RemotePhotoDao {
 
     @Query("SELECT DISTINCT topicName FROM remote_photos WHERE topicName IS NOT NULL AND status = 'ACTIVE' ORDER BY topicName")
     fun getDistinctTopicNames(): Flow<List<String>>
+
+    @Query("SELECT topicName, COUNT(*) as count FROM remote_photos WHERE topicName IS NOT NULL AND topicName != '' AND status = 'ACTIVE' GROUP BY topicName ORDER BY count DESC")
+    fun getTopicAlbumsFlow(): Flow<List<TopicAlbumCount>>
+
+    @Query("SELECT * FROM remote_photos WHERE (topicName IS NULL OR topicName = '') AND status = 'ACTIVE'")
+    suspend fun getAllWithoutTopic(): List<RemotePhoto>
+
+    @Query("UPDATE remote_photos SET topicName = :topicName WHERE remoteId = :remoteId")
+    suspend fun updateTopicNameDirect(remoteId: String, topicName: String)
 
     @Query("SELECT COUNT(*) FROM remote_photos WHERE status = 'ACTIVE' AND mediaType != 'VIDEO'")
     fun getPhotosOnlyCountFlow(): Flow<Int>

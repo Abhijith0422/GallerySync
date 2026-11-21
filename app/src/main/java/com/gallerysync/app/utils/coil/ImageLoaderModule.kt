@@ -27,17 +27,6 @@ object ImageLoaderModule {
 
     fun create(appContext: Context) {
         Log.i(TAG, "=== INITIALIZING IMAGE LOADERS ===")
-        defaultImageLoader = appContext.imageLoader
-
-        // Optimized OkHttpClient for cloud images
-        val okHttpClient = OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
-            .build()
-
-        Log.d(TAG, "Created OkHttpClient with 30s connect, 60s read/write timeouts")
-
         // Shared disk cache — single cache so grid thumbnails and full viewer share cached files
         Log.d(TAG, "Creating sharedDiskCache...")
         val sharedDiskCache = DiskCache.Builder()
@@ -45,6 +34,30 @@ object ImageLoaderModule {
             .maxSizeBytes(750 * 1024 * 1024L) // 750MB combined
             .build()
         Log.d(TAG, "sharedDiskCache created")
+
+        val okHttpClient = OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+
+        defaultImageLoader = ImageLoader.Builder(appContext)
+            .respectCacheHeaders(false)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .memoryCache {
+                MemoryCache.Builder(appContext)
+                    .maxSizePercent(0.15)
+                    .strongReferencesEnabled(true)
+                    .build()
+            }
+            .diskCache { sharedDiskCache }
+            .components {
+                add(coil.decode.VideoFrameDecoder.Factory())
+                add(NetworkFetcher.Factory())
+                add(NetworkFetcher.FileIdFactory())
+            }
+            .build()
 
         // Full resolution remote image loader
         Log.d(TAG, "Creating remoteImageLoader...")

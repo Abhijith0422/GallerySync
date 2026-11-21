@@ -483,7 +483,7 @@ object TelegramUploadDispatcher {
             height = photo.height ?: video?.height,
             duration = photo.duration ?: video?.duration?.toLong()?.times(1000L),
             topicId = if (uploadedToTopic) topicId else null,
-            topicName = if (uploadedToTopic) topicName else null
+            topicName = topicName
         )
         remotePhotoDao.insertAll(remotePhoto)
         Log.i(TAG, "Persisted RemotePhoto: remoteId=$remoteId, mediaType=$mediaType, messageId=${message.messageId}")

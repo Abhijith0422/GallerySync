@@ -66,6 +66,7 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
 import coil.request.ImageRequest
 import coil.size.Size
 
@@ -659,7 +660,9 @@ fun CloudPhotoItem(
     }
 
     val effectiveLocalUri = localResolvedUri ?: inMemoryLocalUri
-    val isVideo = remotePhoto?.mediaType == "VIDEO"
+    val isVideo = remotePhoto?.mediaType == "VIDEO" || 
+        remotePhoto?.photoType?.lowercase() in listOf("mp4", "mkv", "mov", "webm", "3gp", "avi", "m4v") ||
+        remotePhoto?.fileName?.let { name -> listOf(".mp4", ".mkv", ".mov", ".webm", ".3gp", ".avi", ".m4v").any { name.endsWith(it, ignoreCase = true) } } == true
     val fileId = if (isVideo) remotePhoto?.previewRemoteId else (remotePhoto?.previewRemoteId ?: remotePhoto?.remoteId)
     val hasThumbnail = effectiveLocalUri != null || fileId != null
 
@@ -718,9 +721,6 @@ fun CloudPhotoItem(
                         }
                     }
                 } else {
-                    // Display loading animation while thumbnail loads
-                    LoadAnimation(modifier = Modifier.size(48.dp))
-
                     val imageRequest = remember(effectiveLocalUri, fileId) {
                         if (effectiveLocalUri != null) {
                             // Local fallback: load local image/video thumbnail with 0 network bytes
@@ -748,9 +748,9 @@ fun CloudPhotoItem(
                                 .build()
                         }
                     }
-                    
-                    AsyncImage(
-                        imageLoader = if (effectiveLocalUri != null) ImageLoaderModule.defaultImageLoader else ImageLoaderModule.thumbnailImageLoader,
+
+                    SubcomposeAsyncImage(
+                        imageLoader = ImageLoaderModule.thumbnailImageLoader,
                         model = imageRequest,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -759,7 +759,54 @@ fun CloudPhotoItem(
                                 alpha = if (skipEntrance) 1f else animatedValues
                             },
                         contentDescription = stringResource(id = R.string.photo),
-                        placeholder = null
+                        loading = {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                LoadAnimation(modifier = Modifier.size(36.dp))
+                            }
+                        },
+                        error = {
+                            if (isVideo) {
+                                // Video whose thumbnail failed to load: show clean play button (NO infinite loader)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "Play Video",
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                        },
+                        success = {
+                            SubcomposeAsyncImageContent()
+                        }
                     )
                 }
 

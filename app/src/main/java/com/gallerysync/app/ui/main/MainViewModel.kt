@@ -124,20 +124,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val topicAlbums: StateFlow<List<AlbumInfo>> by lazy {
         combine(
-            DbHolder.database.remotePhotoDao().getDistinctTopicNames(),
+            DbHolder.database.remotePhotoDao().getTopicAlbumsFlow(),
             totalCloudPhotosCount,
             DbHolder.database.remotePhotoDao().getPhotosOnlyCountFlow(),
             DbHolder.database.remotePhotoDao().getVideosOnlyCountFlow()
-        ) { names, totalCount, photosCount, videosCount ->
+        ) { folderAlbums, totalCount, photosCount, videosCount ->
             mutableListOf(
                 AlbumInfo(id = -1L, label = "All", count = totalCount, coverUri = "")
             ).apply {
-                if (totalCount > 0) {
+                if (photosCount > 0 && videosCount > 0) {
                     add(AlbumInfo(id = -2L, label = "Photos", count = photosCount, coverUri = ""))
                     add(AlbumInfo(id = -3L, label = "Videos", count = videosCount, coverUri = ""))
                 }
-                names.forEachIndexed { index, name ->
-                    add(AlbumInfo(id = index.toLong(), label = name, count = 0, coverUri = ""))
+                folderAlbums.forEachIndexed { index, folder ->
+                    add(AlbumInfo(id = index.toLong(), label = folder.topicName, count = folder.count, coverUri = ""))
                 }
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -467,6 +467,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         _albums.value = albumList
+
+        // Backfill source folder/bucket names for remote photos if missing
+        withContext(Dispatchers.IO) {
+            try {
+                val remoteDao = DbHolder.database.remotePhotoDao()
+                val localMap = HashMap<String, String>(updatedPhotos.size * 2)
+                updatedPhotos.forEach { photo ->
+                    if (photo.bucketName.isNotBlank()) {
+                        if (photo.localId.isNotBlank()) localMap[photo.localId] = photo.bucketName
+                        if (!photo.remoteId.isNullOrBlank()) localMap[photo.remoteId!!] = photo.bucketName
+                    }
+                }
+
+                val unassigned = remoteDao.getAllWithoutTopic()
+                if (unassigned.isNotEmpty()) {
+                    unassigned.forEach { remote ->
+                        val matchedBucket = (remote.localId?.let { localMap[it] })
+                            ?: (remote.remoteId.let { localMap[it] })
+                            ?: inferBucketFromFileName(remote.fileName)
+                        if (matchedBucket != null) {
+                            remoteDao.updateTopicNameDirect(remote.remoteId, matchedBucket)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Error backfilling remote photo folder names", e)
+            }
+        }
+    }
+
+    private fun inferBucketFromFileName(fileName: String?): String? {
+        if (fileName.isNullOrBlank()) return null
+        val name = fileName.lowercase()
+        return when {
+            name.contains("whatsapp") -> "WhatsApp Images"
+            name.startsWith("screenshot") -> "Screenshots"
+            name.startsWith("img_") || name.startsWith("vid_") || name.contains("camera") -> "Camera"
+            name.contains("download") -> "Download"
+            name.contains("docscanner") -> "DocScanner"
+            name.contains("pdf") -> "Documents"
+            else -> "Pictures"
+        }
     }
 
     private suspend fun reconcileLocalRemotePhotos(database: WhDatabase) {

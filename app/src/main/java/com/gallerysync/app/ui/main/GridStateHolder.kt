@@ -1,4 +1,4 @@
-﻿package com.gallerysync.app.ui.main
+package com.gallerysync.app.ui.main
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable

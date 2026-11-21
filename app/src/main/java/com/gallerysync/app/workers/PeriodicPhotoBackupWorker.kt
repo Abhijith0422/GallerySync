@@ -409,7 +409,8 @@ class PeriodicPhotoBackupWorker(
                                                     duration = current.duration,
                                                     status = "ACTIVE",
                                                     uploadedByDevice = Preferences.getOrCreateDeviceId(),
-                                                    previewRemoteId = finalPreviewId
+                                                    previewRemoteId = finalPreviewId,
+                                                    topicName = topicName
                                                 )
                                                 DbHolder.database.remotePhotoDao().insertAll(remote)
                                                 Log.i("PeriodicBackup", "Registered chunked video in remote_photos: fileId=${manifestRes.manifestReference.fileId}, previewRemoteId=$finalPreviewId")
