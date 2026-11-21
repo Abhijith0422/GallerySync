@@ -125,11 +125,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val topicAlbums: StateFlow<List<AlbumInfo>> by lazy {
         combine(
             DbHolder.database.remotePhotoDao().getDistinctTopicNames(),
-            totalCloudPhotosCount
-        ) { names, totalCount ->
+            totalCloudPhotosCount,
+            DbHolder.database.remotePhotoDao().getPhotosOnlyCountFlow(),
+            DbHolder.database.remotePhotoDao().getVideosOnlyCountFlow()
+        ) { names, totalCount, photosCount, videosCount ->
             mutableListOf(
                 AlbumInfo(id = -1L, label = "All", count = totalCount, coverUri = "")
             ).apply {
+                if (totalCount > 0) {
+                    add(AlbumInfo(id = -2L, label = "Photos", count = photosCount, coverUri = ""))
+                    add(AlbumInfo(id = -3L, label = "Videos", count = videosCount, coverUri = ""))
+                }
                 names.forEachIndexed { index, name ->
                     add(AlbumInfo(id = index.toLong(), label = name, count = 0, coverUri = ""))
                 }
@@ -146,17 +152,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 jumpThreshold = 120
             ),
             pagingSourceFactory = {
-                if (albumId == -1L) {
-                    Log.d("MainViewModel", "=== CREATING ALL REMOTE PAGING SOURCE ===")
-                    DbHolder.database.remotePhotoDao().getAllPagingSource()
-                } else {
-                    val currentAlbums = topicAlbums.value
-                    val topicName = currentAlbums.find { it.id == albumId }?.label
-                    if (topicName != null && topicName != "All") {
-                        Log.d("MainViewModel", "=== CREATING TOPIC PAGING SOURCE: $topicName ===")
-                        DbHolder.database.remotePhotoDao().getByTopicNamePagingSource(topicName)
-                    } else {
+                when (albumId) {
+                    -1L -> {
+                        Log.d("MainViewModel", "=== CREATING ALL REMOTE PAGING SOURCE ===")
                         DbHolder.database.remotePhotoDao().getAllPagingSource()
+                    }
+                    -2L -> {
+                        Log.d("MainViewModel", "=== CREATING PHOTOS ONLY REMOTE PAGING SOURCE ===")
+                        DbHolder.database.remotePhotoDao().getPhotosOnlyPagingSource()
+                    }
+                    -3L -> {
+                        Log.d("MainViewModel", "=== CREATING VIDEOS ONLY REMOTE PAGING SOURCE ===")
+                        DbHolder.database.remotePhotoDao().getVideosOnlyPagingSource()
+                    }
+                    else -> {
+                        val currentAlbums = topicAlbums.value
+                        val topicName = currentAlbums.find { it.id == albumId }?.label
+                        if (topicName != null && topicName != "All") {
+                            Log.d("MainViewModel", "=== CREATING TOPIC PAGING SOURCE: $topicName ===")
+                            DbHolder.database.remotePhotoDao().getByTopicNamePagingSource(topicName)
+                        } else {
+                            DbHolder.database.remotePhotoDao().getAllPagingSource()
+                        }
                     }
                 }
             }
@@ -166,15 +183,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val allCloudPhotosList: StateFlow<List<RemotePhoto>> by lazy {
         _selectedTopicAlbumId.flatMapLatest { albumId ->
-            if (albumId == -1L) {
-                DbHolder.database.remotePhotoDao().getAllFlow()
-            } else {
-                val currentAlbums = topicAlbums.value
-                val topicName = currentAlbums.find { it.id == albumId }?.label
-                if (topicName != null && topicName != "All") {
-                    DbHolder.database.remotePhotoDao().getByTopicNameFlow(topicName)
-                } else {
-                    DbHolder.database.remotePhotoDao().getAllFlow()
+            when (albumId) {
+                -1L -> DbHolder.database.remotePhotoDao().getAllFlow()
+                -2L -> DbHolder.database.remotePhotoDao().getPhotosOnlyFlow()
+                -3L -> DbHolder.database.remotePhotoDao().getVideosOnlyFlow()
+                else -> {
+                    val currentAlbums = topicAlbums.value
+                    val topicName = currentAlbums.find { it.id == albumId }?.label
+                    if (topicName != null && topicName != "All") {
+                        DbHolder.database.remotePhotoDao().getByTopicNameFlow(topicName)
+                    } else {
+                        DbHolder.database.remotePhotoDao().getAllFlow()
+                    }
                 }
             }
         }.flowOn(Dispatchers.Default)

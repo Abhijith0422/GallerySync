@@ -102,6 +102,24 @@ interface RemotePhotoDao {
     @Query("SELECT DISTINCT topicName FROM remote_photos WHERE topicName IS NOT NULL AND status = 'ACTIVE' ORDER BY topicName")
     fun getDistinctTopicNames(): Flow<List<String>>
 
+    @Query("SELECT COUNT(*) FROM remote_photos WHERE status = 'ACTIVE' AND mediaType != 'VIDEO'")
+    fun getPhotosOnlyCountFlow(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM remote_photos WHERE status = 'ACTIVE' AND mediaType = 'VIDEO'")
+    fun getVideosOnlyCountFlow(): Flow<Int>
+
+    @Query("SELECT * FROM remote_photos WHERE status = 'ACTIVE' AND mediaType != 'VIDEO' ORDER BY uploadedAt DESC")
+    fun getPhotosOnlyPagingSource(): PagingSource<Int, RemotePhoto>
+
+    @Query("SELECT * FROM remote_photos WHERE status = 'ACTIVE' AND mediaType != 'VIDEO' ORDER BY uploadedAt DESC")
+    fun getPhotosOnlyFlow(): Flow<List<RemotePhoto>>
+
+    @Query("SELECT * FROM remote_photos WHERE status = 'ACTIVE' AND mediaType = 'VIDEO' ORDER BY uploadedAt DESC")
+    fun getVideosOnlyPagingSource(): PagingSource<Int, RemotePhoto>
+
+    @Query("SELECT * FROM remote_photos WHERE status = 'ACTIVE' AND mediaType = 'VIDEO' ORDER BY uploadedAt DESC")
+    fun getVideosOnlyFlow(): Flow<List<RemotePhoto>>
+
     @Query("SELECT * FROM remote_photos WHERE status = 'ACTIVE' AND topicId = :topicId ORDER BY uploadedAt DESC")
     fun getByTopicPagingSource(topicId: Long): PagingSource<Int, RemotePhoto>
 

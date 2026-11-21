@@ -143,8 +143,24 @@ private fun safeTimestampFromLocalId(localId: String): Long = localId.toLongOrNu
 
 // Function to format date with fallback
 private fun formatPhotoDate(timestamp: Long): String {
+    if (timestamp <= 0L) return "Unknown Date"
     return try {
-        java.text.SimpleDateFormat("EEE d - LLLL yyyy", java.util.Locale.getDefault()).format(java.util.Date(timestamp))
+        val millis = if (timestamp < 10_000_000_000L) timestamp * 1000L else timestamp
+        val now = java.util.Calendar.getInstance()
+        val itemCal = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+
+        if (now.get(java.util.Calendar.YEAR) == itemCal.get(java.util.Calendar.YEAR) &&
+            now.get(java.util.Calendar.DAY_OF_YEAR) == itemCal.get(java.util.Calendar.DAY_OF_YEAR)) {
+            "Today"
+        } else {
+            now.add(java.util.Calendar.DAY_OF_YEAR, -1)
+            if (now.get(java.util.Calendar.YEAR) == itemCal.get(java.util.Calendar.YEAR) &&
+                now.get(java.util.Calendar.DAY_OF_YEAR) == itemCal.get(java.util.Calendar.DAY_OF_YEAR)) {
+                "Yesterday"
+            } else {
+                java.text.SimpleDateFormat("EEE d - LLLL yyyy", java.util.Locale.getDefault()).format(java.util.Date(millis))
+            }
+        }
     } catch (e: Exception) {
         "Unknown Date"
     }
@@ -558,7 +574,7 @@ fun LocalPhotoGrid(
 
     fun getDateLabel(localId: String): String? {
         val photo = allPhotos.find { it.localId == localId } ?: return null
-        return java.text.SimpleDateFormat("EEE d - LLLL yyyy", java.util.Locale.getDefault()).format(java.util.Date(photo.displayDateMillis))
+        return formatPhotoDate(photo.displayDateMillis)
     }
 
     Column(

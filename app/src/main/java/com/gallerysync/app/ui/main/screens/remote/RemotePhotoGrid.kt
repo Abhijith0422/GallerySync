@@ -33,7 +33,11 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
@@ -118,8 +122,24 @@ data class RemoteLayoutCache(
 
 // Function to format remote photo date with fallback
 private fun formatRemotePhotoDate(timestamp: Long): String {
+    if (timestamp <= 0L) return "Unknown Date"
     return try {
-        java.text.SimpleDateFormat("EEE d - LLLL yyyy", java.util.Locale.getDefault()).format(java.util.Date(timestamp))
+        val millis = if (timestamp < 10_000_000_000L) timestamp * 1000L else timestamp
+        val now = java.util.Calendar.getInstance()
+        val itemCal = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+
+        if (now.get(java.util.Calendar.YEAR) == itemCal.get(java.util.Calendar.YEAR) &&
+            now.get(java.util.Calendar.DAY_OF_YEAR) == itemCal.get(java.util.Calendar.DAY_OF_YEAR)) {
+            "Today"
+        } else {
+            now.add(java.util.Calendar.DAY_OF_YEAR, -1)
+            if (now.get(java.util.Calendar.YEAR) == itemCal.get(java.util.Calendar.YEAR) &&
+                now.get(java.util.Calendar.DAY_OF_YEAR) == itemCal.get(java.util.Calendar.DAY_OF_YEAR)) {
+                "Yesterday"
+            } else {
+                java.text.SimpleDateFormat("EEE d - LLLL yyyy", java.util.Locale.getDefault()).format(java.util.Date(millis))
+            }
+        }
     } catch (e: Exception) {
         "Unknown Date"
     }
@@ -139,10 +159,16 @@ private fun groupRemotePhotosByDateOptimized(
 
     // Convert to sorted list of RemoteDateGroups (most recent first)
     return photosByDate.map { (dateLabel, photos) ->
-        val sortKey = photos.maxOfOrNull { it.first.uploadedAt } ?: 0L
+        val sortKey = photos.maxOfOrNull {
+            val raw = it.first.uploadedAt
+            if (raw < 10_000_000_000L) raw * 1000L else raw
+        } ?: 0L
         RemoteDateGroup(
             dateLabel = dateLabel,
-            photos = photos.sortedByDescending { it.first.uploadedAt },
+            photos = photos.sortedByDescending {
+                val raw = it.first.uploadedAt
+                if (raw < 10_000_000_000L) raw * 1000L else raw
+            },
             sortKey = sortKey
         )
     }.sortedByDescending { it.sortKey }
@@ -735,25 +761,77 @@ fun CloudPhotoItem(
                         contentDescription = stringResource(id = R.string.photo),
                         placeholder = null
                     )
+                }
 
-                    // Video overlay badge if video has a thumbnail
-                    if (isVideo) {
-                        Surface(
-                            color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f),
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .align(Alignment.Center)
+                // Video overlay badge if video has a thumbnail
+                if (isVideo) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Play Video",
-                                    tint = androidx.compose.ui.graphics.Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Video",
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            val duration = remotePhoto?.duration
+                            if (duration != null && duration > 0L) {
+                                val durationText = com.gallerysync.app.data.mediastore.MediaStoreScanner.formatDuration(duration)
+                                if (durationText.isNotEmpty()) {
+                                    Text(
+                                        text = durationText,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                             }
                         }
+                    }
+                }
+
+                // Distinguishing badge: On-Device vs Cloud-Only
+                val isOnDevice = effectiveLocalUri != null
+                if (isOnDevice) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f), CircleShape)
+                            .size(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = "On Device",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f), CircleShape)
+                            .size(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Cloud,
+                            contentDescription = "Cloud only",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
 

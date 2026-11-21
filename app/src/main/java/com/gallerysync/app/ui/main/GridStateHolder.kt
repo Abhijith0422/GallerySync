@@ -13,7 +13,7 @@ class GridStateHolder {
     var columnCount by mutableStateOf(Preferences.getInt(Preferences.gridColumnCountKey, Preferences.defaultGridColumnCount))
         private set
     
-    var isDateGroupedLayout by mutableStateOf(Preferences.getBoolean("date_grouped_layout", false))
+    var isDateGroupedLayout by mutableStateOf(Preferences.getBoolean("date_grouped_layout", true))
         private set
     
     fun updateColumnCount(count: Int) {

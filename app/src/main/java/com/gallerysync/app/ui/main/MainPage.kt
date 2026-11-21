@@ -200,30 +200,15 @@ fun MainPage(viewModel: MainViewModel = screenScopedViewModel()) {
                 }
             } else {
                 // Remote photos
-                if (selectedTopicAlbumId == -1L) {
-                    scope.launch(Dispatchers.IO) {
-                        val allRemoteIds = DbHolder.database.remotePhotoDao().getAllRemoteIds()
-                        withContext(Dispatchers.Main) {
-                            selectedPhotos = allRemoteIds.toSet()
-                        }
-                    }
-                } else {
-                    val currentAlbums = viewModel.topicAlbums.value
-                    val topicName = currentAlbums.find { it.id == selectedTopicAlbumId }?.label
-                    if (topicName != null && topicName != "All") {
-                        scope.launch(Dispatchers.IO) {
-                            val topicRemoteIds = DbHolder.database.remotePhotoDao().getRemoteIdsByTopicName(topicName)
-                            withContext(Dispatchers.Main) {
-                                selectedPhotos = topicRemoteIds.toSet()
-                            }
-                        }
+                scope.launch(Dispatchers.IO) {
+                    val currentList = viewModel.allCloudPhotosList.value
+                    val remoteIds = if (currentList.isNotEmpty()) {
+                        currentList.map { it.remoteId }.toSet()
                     } else {
-                        scope.launch(Dispatchers.IO) {
-                            val allRemoteIds = DbHolder.database.remotePhotoDao().getAllRemoteIds()
-                            withContext(Dispatchers.Main) {
-                                selectedPhotos = allRemoteIds.toSet()
-                            }
-                        }
+                        DbHolder.database.remotePhotoDao().getAllRemoteIds().toSet()
+                    }
+                    withContext(Dispatchers.Main) {
+                        selectedPhotos = remoteIds
                     }
                 }
             }
