@@ -92,7 +92,8 @@ fun PhotoPageView(
                     window = window,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
-                    isCurrentPage = pagerState.currentPage == pageIndex
+                    isCurrentPage = pagerState.currentPage == pageIndex,
+                    onDismissRequest = onDismissRequest
                 )
             }
         }

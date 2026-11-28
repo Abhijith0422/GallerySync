@@ -58,6 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.gallerysync.app.utils.sendFileViaUri
 import com.gallerysync.app.utils.toastFromMainThread
+import com.gallerysync.app.utils.MediaShareHelper
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
@@ -876,6 +877,31 @@ fun SelectionTopAppBar(
                             )
                         }
                     }
+
+                    // Share selected media
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        shape = CircleShape,
+                        modifier = Modifier.size(40.dp),
+                        onClick = {
+                            val isRemote = currentRoute == Screens.RemotePhotos.route
+                            MediaShareHelper.shareMultipleMedia(
+                                context = context,
+                                selectedIds = selectedPhotos,
+                                isRemote = isRemote,
+                                scope = scope
+                            )
+                        }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Share selected",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -897,6 +923,19 @@ fun SelectionTopAppBar(
                             modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         ) {
                             if (currentRoute == Screens.LocalPhotos.route) { // Device photos
+                                DropdownMenuItem(
+                                    text = { Text("Share", fontWeight = FontWeight.SemiBold) },
+                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        showExtraActions = false
+                                        MediaShareHelper.shareMultipleMedia(
+                                            context = context,
+                                            selectedIds = selectedPhotos,
+                                            isRemote = false,
+                                            scope = scope
+                                        )
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Upload to Cloud") },
                                     leadingIcon = { Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(20.dp)) },
@@ -967,6 +1006,19 @@ fun SelectionTopAppBar(
                                     }
                                 )
                             } else if (currentRoute == Screens.RemotePhotos.route) { // Cloud photos
+                                DropdownMenuItem(
+                                    text = { Text("Share", fontWeight = FontWeight.SemiBold) },
+                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        showExtraActions = false
+                                        MediaShareHelper.shareMultipleMedia(
+                                            context = context,
+                                            selectedIds = selectedPhotos,
+                                            isRemote = true,
+                                            scope = scope
+                                        )
+                                    }
+                                )
                                 val viewModel: RemoteViewModel = screenScopedViewModel()
                                 DropdownMenuItem(
                                     text = { Text("Move to Trash Bin", fontWeight = FontWeight.SemiBold) },

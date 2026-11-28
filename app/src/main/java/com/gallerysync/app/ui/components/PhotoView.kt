@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
+import com.gallerysync.app.utils.MediaShareHelper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -109,7 +112,8 @@ fun PhotoView(
     window: Window,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
-    isCurrentPage: Boolean = true
+    isCurrentPage: Boolean = true,
+    onDismissRequest: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showUi by showUiState()
@@ -432,6 +436,16 @@ fun PhotoView(
         android.util.Log.d("PhotoView", "Starting upload for photo: ${photo.localId}")
         WorkModule.InstantUpload(photo.pathUri.toUri(), type = "manual_backup").enqueue()
         photoUploadState = UploadState.ENQUEUED
+    }
+
+    // Helper function to handle share
+    fun handleShareClick() {
+        MediaShareHelper.shareSingleMedia(
+            context = context,
+            photo = photo,
+            isRemote = isOnlyRemote,
+            scope = scope
+        )
     }
 
     // Observe download worker
@@ -918,6 +932,55 @@ fun PhotoView(
             }
         }
 
+        // Top bar overlay (Back and Share buttons)
+        AnimatedVisibility(
+            visible = showUi,
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(200)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(top = 44.dp, start = 16.dp, end = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    modifier = Modifier.size(44.dp),
+                    onClick = { onDismissRequest() }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    modifier = Modifier.size(44.dp),
+                    onClick = { handleShareClick() }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share",
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // Download button for cloud photos
         AnimatedVisibility(
             visible = isOnlyRemote && showUi,
@@ -925,26 +988,47 @@ fun PhotoView(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 80.dp)
         ) {
-            FloatingDownloadBar(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                downloadState = photoDownloadState,
-                onClickDownload = {
-                    android.util.Log.d("PhotoView", "Download/Restore button clicked!")
-                    if (isVideo) {
-                        val suggestedName = "restored_video_${photo.localId.takeIf { it.isNotBlank() } ?: System.currentTimeMillis()}.mp4"
-                        safLauncher.launch(suggestedName)
-                    } else {
-                        photo.remoteId?.let { remoteId ->
-                            scope.launch {
-                                handleDownloadClick(remoteId)
-                            }
-                        } ?: android.util.Log.e("PhotoView", "No remoteId found for photo!")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FloatingDownloadBar(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    downloadState = photoDownloadState,
+                    onClickDownload = {
+                        android.util.Log.d("PhotoView", "Download/Restore button clicked!")
+                        if (isVideo) {
+                            val suggestedName = "restored_video_${photo.localId.takeIf { it.isNotBlank() } ?: System.currentTimeMillis()}.mp4"
+                            safLauncher.launch(suggestedName)
+                        } else {
+                            photo.remoteId?.let { remoteId ->
+                                scope.launch {
+                                    handleDownloadClick(remoteId)
+                                }
+                            } ?: android.util.Log.e("PhotoView", "No remoteId found for photo!")
+                        }
+                    }
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = CircleShape,
+                    modifier = Modifier.size(48.dp),
+                    onClick = { handleShareClick() }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share",
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
-            )
+            }
         }
 
         // Upload button for local photos
@@ -954,16 +1038,37 @@ fun PhotoView(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 80.dp)
         ) {
-            FloatingBottomBar(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                uploadState = photoUploadState,
-                onClickUpload = {
-                    handleUploadClick()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FloatingBottomBar(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    uploadState = photoUploadState,
+                    onClickUpload = {
+                        handleUploadClick()
+                    }
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = CircleShape,
+                    modifier = Modifier.size(48.dp),
+                    onClick = { handleShareClick() }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share",
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
-            )
+            }
         }
     }
     
