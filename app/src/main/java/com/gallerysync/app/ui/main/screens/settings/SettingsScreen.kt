@@ -1115,13 +1115,6 @@ fun SettingsScreen(modifier: Modifier = Modifier.clip(RoundedCornerShape(32.dp))
             ) {
                 Column {
                     SettingsItem(
-                        iconPainter = painterResource(id = R.drawable.telegram),
-                        title = "Join Telegram",
-                        subtitle = "Support and community",
-                        onClick = { openLinkFromHref(Constants.joinTelegra) }
-                    )
-
-                    SettingsItem(
                         icon = Icons.Rounded.Info,
                         title = "Version",
                         subtitle = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",

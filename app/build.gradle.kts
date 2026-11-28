@@ -16,8 +16,8 @@ android {
         applicationId = "com.gallerysync.app"
         minSdk = 35  // Android 15 (Target requirement)
         targetSdk = 36  // Updated to target Android 15 (latest stable)
-        versionCode = 8
-        versionName = "1.0.0"
+        versionCode = 9
+        versionName = "1.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
