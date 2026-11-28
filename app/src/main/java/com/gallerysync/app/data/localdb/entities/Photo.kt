@@ -41,6 +41,11 @@ data class Photo(
     val isHolding: Boolean get() = uploadStatus == STATUS_HOLDING
     val isUploaded: Boolean get() = remoteId != null || uploadStatus == STATUS_DONE
     val isPending: Boolean get() = uploadStatus in listOf(STATUS_NONE, STATUS_FAILED) && remoteId == null
+    val isVideoMedia: Boolean
+        get() = mediaType.equals("VIDEO", ignoreCase = true) ||
+            photoType.lowercase() in listOf("mp4", "mkv", "mov", "webm", "3gp", "avi", "m4v") ||
+            listOf(".mp4", ".mkv", ".mov", ".webm", ".3gp", ".avi", ".m4v").any { pathUri.endsWith(it, ignoreCase = true) } ||
+            remoteId?.startsWith("CHUNKED_") == true
 
     companion object {
         const val STATUS_NONE = "NONE"

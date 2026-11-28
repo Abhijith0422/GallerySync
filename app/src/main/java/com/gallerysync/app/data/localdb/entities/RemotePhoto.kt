@@ -45,18 +45,27 @@ data class RemotePhoto(
     @ColumnInfo val duration: Long? = null
 ) : Parcelable {
 
-    fun toPhoto(): Photo = Photo(
-        localId = localId ?: "",
-        remoteId = remoteId,
-        photoType = photoType,
-        pathUri = "",
-        contentHash = contentHash,
-        previewRemoteId = previewRemoteId,
-        mediaType = mediaType,
-        width = width,
-        height = height,
-        duration = duration
-    )
+    fun toPhoto(): Photo {
+        val isVid = mediaType.equals("VIDEO", ignoreCase = true) ||
+            photoType.lowercase() in listOf("mp4", "mkv", "mov", "webm", "3gp", "avi", "m4v") ||
+            fileName?.let { name -> listOf(".mp4", ".mkv", ".mov", ".webm", ".3gp", ".avi", ".m4v").any { name.endsWith(it, ignoreCase = true) } } == true ||
+            remoteId.startsWith("CHUNKED_")
+
+        val resolvedMediaType = if (isVid) "VIDEO" else mediaType
+
+        return Photo(
+            localId = localId ?: "",
+            remoteId = remoteId,
+            photoType = photoType,
+            pathUri = "",
+            contentHash = contentHash,
+            previewRemoteId = previewRemoteId,
+            mediaType = resolvedMediaType,
+            width = width,
+            height = height,
+            duration = duration
+        )
+    }
 
     companion object {
         @JvmStatic

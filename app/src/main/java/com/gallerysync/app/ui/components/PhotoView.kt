@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
@@ -38,9 +39,14 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import com.gallerysync.app.data.localdb.Preferences
 import com.gallerysync.app.data.localdb.entities.VideoRestorationJob
 import com.gallerysync.app.data.restoration.RestorationStatus
 import com.gallerysync.app.data.restoration.VideoRestorationManager
+import com.gallerysync.app.player.datasource.StreamingChunkCache
+import com.gallerysync.app.player.datasource.TelegramChunkedDataSource
+import com.gallerysync.app.player.datasource.VideoStreamingResolver
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
@@ -128,7 +134,27 @@ fun PhotoView(
     var existingPhotoPath by rememberSaveable { mutableStateOf("") }
 
     // Media type and local URI resolution for video playback
-    val isVideo = photo.mediaType.equals("VIDEO", ignoreCase = true)
+    val isVideoSync = remember(photo) { photo.isVideoMedia }
+    var isVideo by remember(photo) { mutableStateOf(isVideoSync) }
+
+    androidx.compose.runtime.LaunchedEffect(photo.localId, photo.remoteId) {
+        if (!isVideo) {
+            val isVid = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val remotePhotoDao = DbHolder.database.remotePhotoDao()
+                val chunkedBackupDao = DbHolder.database.chunkedBackupDao()
+                val r = photo.remoteId?.let { remotePhotoDao.getById(it) }
+                    ?: (if (photo.localId.isNotBlank()) remotePhotoDao.getByLocalId(photo.localId) else null)
+                val c = photo.remoteId?.let { chunkedBackupDao.findMatchingBackup(it) }
+                    ?: (if (photo.localId.isNotBlank()) chunkedBackupDao.getByLocalId(photo.localId) else null)
+                c != null || r?.mediaType.equals("VIDEO", ignoreCase = true) ||
+                    r?.photoType?.lowercase() in listOf("mp4", "mkv", "mov", "webm", "3gp", "avi", "m4v") ||
+                    r?.fileName?.let { name -> listOf(".mp4", ".mkv", ".mov", ".webm", ".3gp", ".avi", ".m4v").any { name.endsWith(it, ignoreCase = true) } } == true
+            }
+            if (isVid) {
+                isVideo = true
+            }
+        }
+    }
 
     // Video restoration state for cloud videos (Phase 10.5)
     var activeRestorationJobId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -273,14 +299,68 @@ fun PhotoView(
         }
     }
 
-    val playerKey = remember(photo.localId, photo.remoteId, photo.pathUri) {
-        photo.localId.takeIf { it.isNotBlank() } ?: (photo.remoteId ?: photo.pathUri)
+    // Automatically update localPlaybackUriString if an active restoration completes
+    androidx.compose.runtime.LaunchedEffect(activeRestorationJob?.status, activeRestorationJob?.destinationUri) {
+        val job = activeRestorationJob
+        if (job != null && job.status == RestorationStatus.COMPLETED && !job.destinationUri.isNullOrBlank()) {
+            localPlaybackUriString = job.destinationUri
+        }
     }
 
-    val coordinator = remember(playerKey, localPlaybackUriString) {
-        if (isVideo && localPlaybackUriString != null) {
+    var streamingConfig by remember(photo.localId, photo.remoteId, photo.pathUri) {
+        mutableStateOf<VideoStreamingResolver.StreamingConfig?>(null)
+    }
+    var isResolvingStream by remember(photo.localId, photo.remoteId, photo.pathUri) {
+        mutableStateOf(false)
+    }
+    val botToken = remember { Preferences.getBotToken() }
+
+    androidx.compose.runtime.LaunchedEffect(isVideo, localPlaybackUriString, photo.remoteId, photo.localId) {
+        if (isVideo && localPlaybackUriString == null && (photo.remoteId != null || photo.localId.isNotBlank())) {
+            isResolvingStream = true
+            val resolved = VideoStreamingResolver.resolve(
+                context = context,
+                photo = photo,
+                botToken = botToken
+            )
+            streamingConfig = resolved
+            isResolvingStream = false
+        }
+    }
+
+    val effectivePlaybackUri = remember(localPlaybackUriString, streamingConfig) {
+        localPlaybackUriString?.toUri() ?: streamingConfig?.streamUri
+    }
+
+    val isStreamingFromCloud = remember(effectivePlaybackUri) {
+        effectivePlaybackUri != null && LocalMediaUriValidator.isStreamingMediaUri(effectivePlaybackUri)
+    }
+
+    val playerKey = remember(photo.localId, photo.remoteId, photo.pathUri, effectivePlaybackUri) {
+        effectivePlaybackUri?.toString() ?: photo.localId.takeIf { it.isNotBlank() } ?: (photo.remoteId ?: photo.pathUri)
+    }
+
+    val coordinator = remember(playerKey, effectivePlaybackUri) {
+        if (isVideo && effectivePlaybackUri != null) {
             VideoPlaybackCoordinator {
-                Media3VideoPlayer(context.applicationContext, localPlaybackUriString!!.toUri())
+                val streamCfg = streamingConfig
+                val dataSourceFactory = if (LocalMediaUriValidator.isStreamingMediaUri(effectivePlaybackUri) && streamCfg != null) {
+                    val cache = StreamingChunkCache.getInstance(context)
+                    TelegramChunkedDataSource.Factory(
+                        chunkCache = cache,
+                        mediaId = streamCfg.mediaId,
+                        chunks = streamCfg.chunks,
+                        totalSizeBytes = streamCfg.totalSizeBytes,
+                        botToken = botToken
+                    )
+                } else {
+                    null
+                }
+                Media3VideoPlayer(
+                    context = context.applicationContext,
+                    mediaUri = effectivePlaybackUri,
+                    dataSourceFactory = dataSourceFactory
+                )
             }
         } else {
             null
@@ -303,6 +383,16 @@ fun PhotoView(
 
     androidx.compose.runtime.LaunchedEffect(coordinator, isCurrentPage) {
         coordinator?.onPageSelected(isCurrentPage)
+        if (isCurrentPage) {
+            coordinator?.player?.play()
+        }
+    }
+
+    val activePlayer = coordinator?.player
+    androidx.compose.runtime.LaunchedEffect(activePlayer, isCurrentPage) {
+        if (isCurrentPage && activePlayer != null) {
+            activePlayer.play()
+        }
     }
 
 
@@ -389,15 +479,45 @@ fun PhotoView(
             .background(Color.Black)
     ) {
         if (isVideo) {
-            val activePlayer = coordinator?.player
-            if (localPlaybackUriString != null && activePlayer != null) {
-                VideoPlayerView(
-                    player = activePlayer,
-                    modifier = Modifier.fillMaxSize(),
-                    enableControls = true,
-                    onSurfaceClick = { showUi = !showUi }
-                )
-            } else if (localPlaybackUriString != null) {
+            if (effectivePlaybackUri != null && activePlayer != null) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    VideoPlayerView(
+                        player = activePlayer,
+                        modifier = Modifier.fillMaxSize(),
+                        enableControls = true,
+                        onSurfaceClick = { showUi = !showUi }
+                    )
+
+                    // Cloud stream badge
+                    if (isStreamingFromCloud && showUi) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 64.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Cloud,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Streaming from Cloud",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (effectivePlaybackUri != null) {
                 // Adjacent precomposed page or initializing player: show static frame with play badge
                 Box(
                     modifier = Modifier
@@ -411,9 +531,14 @@ fun PhotoView(
                 ) {
                     with(sharedTransitionScope) {
                         SubcomposeAsyncImage(
-                            imageLoader = ImageLoaderModule.defaultImageLoader,
+                            imageLoader = if (localPlaybackUriString != null) ImageLoaderModule.defaultImageLoader else ImageLoaderModule.remoteImageLoader,
                             model = ImageRequest.Builder(context)
-                                .data(localPlaybackUriString)
+                                .data(
+                                    localPlaybackUriString
+                                        ?: photo.previewRemoteId?.let { com.gallerysync.app.utils.coil.FileIdData(it) }
+                                        ?: photo.remoteId?.let { com.gallerysync.app.utils.coil.FileIdData(it) }
+                                        ?: photo.pathUri
+                                )
                                 .crossfade(200)
                                 .build(),
                             contentDescription = "Video Thumbnail",
@@ -670,6 +795,23 @@ fun PhotoView(
                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                         )
                                     }
+                                }
+                            } else if (isResolvingStream) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Connecting cloud stream...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White
+                                    )
                                 }
                             } else {
                                 Button(

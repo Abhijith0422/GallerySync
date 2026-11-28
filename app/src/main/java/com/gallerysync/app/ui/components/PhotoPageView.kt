@@ -33,16 +33,26 @@ fun PhotoPageView(
         if (isRemote) cloudPhotos else localPhotos
     }
 
-    // Solve "first image bug": Wait for activePhotos to be non-empty and find the index of initialPhotoId
-    val initialIndex = remember(activePhotos, initialPhotoId) {
-        if (activePhotos.isEmpty()) 0 
-        else activePhotos.indexOfFirst { 
-            if (isRemote) it.remoteId == initialPhotoId else it.localId == initialPhotoId 
-        }.coerceAtLeast(0)
+    if (activePhotos.isEmpty()) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black),
+            contentAlignment = androidx.compose.ui.Alignment.Center
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(
+                color = androidx.compose.material3.MaterialTheme.colorScheme.primary
+            )
+        }
+        return
     }
 
-    // We only create the pager state once we potentially have the correct index or photos
-    // Using a key ensures it re-initializes if the initial index changes significantly (e.g. from 0 to actual)
+    // Solve "first image bug": Calculate the index of initialPhotoId in the loaded activePhotos
+    val initialIndex = remember(activePhotos, initialPhotoId) {
+        val found = activePhotos.indexOfFirst { 
+            if (isRemote) it.remoteId == initialPhotoId else it.localId == initialPhotoId 
+        }
+        if (found >= 0) found else 0
+    }
+
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(
         initialPage = initialIndex,
         initialPageOffsetFraction = 0f
@@ -50,10 +60,9 @@ fun PhotoPageView(
         activePhotos.size
     }
     
-    // Effect to scroll to the correct index if for some reason the pager state was initialized with 0
-    // but the actual photo is elsewhere. This is a safety measure.
+    // Ensure the pager is positioned at the clicked photo
     androidx.compose.runtime.LaunchedEffect(initialIndex) {
-        if (initialIndex > 0 && pagerState.currentPage == 0 && activePhotos.size > initialIndex) {
+        if (initialIndex >= 0 && pagerState.currentPage != initialIndex && activePhotos.size > initialIndex) {
             pagerState.scrollToPage(initialIndex)
         }
     }
