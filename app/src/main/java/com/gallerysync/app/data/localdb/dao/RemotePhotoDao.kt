@@ -151,4 +151,7 @@ interface RemotePhotoDao {
 
     @Query("SELECT * FROM remote_photos WHERE localId = :localId LIMIT 1")
     suspend fun getByLocalId(localId: String): RemotePhoto?
+
+    @Query("SELECT * FROM remote_photos WHERE fileName = :fileName AND fileSize = :fileSize AND status = 'ACTIVE' LIMIT 1")
+    suspend fun getByFileNameAndSize(fileName: String, fileSize: Long): RemotePhoto?
 }

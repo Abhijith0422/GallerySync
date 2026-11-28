@@ -75,6 +75,8 @@ class PeriodicPhotoBackupWorker(
 
             val syncMode = Preferences.getSyncMode()
             if (syncMode == Preferences.SYNC_MODE_ALL) {
+                // Reconcile with remote history first so already backed up photos are not released to pending!
+                com.gallerysync.app.data.localdb.recovery.InstallRecoveryManager.reconcileLocalPhotosWithRemoteHistory(appContext)
                 val released = photoDao.releaseAllHoldingToPending()
                 if (released > 0) {
                     Log.i("PeriodicBackup", "Sync mode is ALL: Released $released holding photos to pending")
@@ -258,6 +260,22 @@ class PeriodicPhotoBackupWorker(
 
             if (current.uploadStatus == "DONE" || current.remoteId != null) {
                 UploadQueueRepository.recordSuccess(queueItem.id, current.localId, current.remoteId ?: "ALREADY_UPLOADED")
+                return@coroutineScope true
+            }
+
+            // 1b. Duplicate check in cloud by localId
+            val existingByLocalId = remotePhotoDao.getByLocalId(current.localId)
+            if (existingByLocalId != null) {
+                Log.d("PeriodicBackup", "Dedup: ${queueItem.localId} already in cloud by localId (remoteId=${existingByLocalId.remoteId})")
+                UploadQueueRepository.recordSuccess(queueItem.id, current.localId, existingByLocalId.remoteId)
+                return@coroutineScope true
+            }
+
+            // 1c. Duplicate check in chunked backups
+            val existingChunked = DbHolder.database.chunkedBackupDao().findMatchingBackup(current.localId)
+            if (existingChunked != null && !existingChunked.manifestFileId.isNullOrBlank()) {
+                Log.d("PeriodicBackup", "Dedup: ${queueItem.localId} already in chunked backups (manifestId=${existingChunked.manifestFileId})")
+                UploadQueueRepository.recordSuccess(queueItem.id, current.localId, existingChunked.manifestFileId!!)
                 return@coroutineScope true
             }
 

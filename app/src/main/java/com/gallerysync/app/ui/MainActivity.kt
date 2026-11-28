@@ -154,8 +154,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (hasMediaAccess() && mediaStoreObserver == null) {
-            registerMediaStoreObserver()
+        if (hasMediaAccess()) {
+            if (mediaStoreObserver == null) {
+                registerMediaStoreObserver()
+            }
+            WorkModule.SyncMediaStore.scheduleContentObserverWork(this)
         }
     }
 

@@ -114,6 +114,35 @@ object WorkModule {
             _manager?.cancelUniqueWork(PERIODIC_PHOTO_BACKUP_WORK)
             _manager?.cancelUniqueWork("InstantPhotoBackupWork")
             _manager?.cancelUniqueWork("ScheduledRetryBackupWork")
+            _manager?.cancelUniqueWork("QueueProcessingBackupWork")
+        }
+
+        fun scheduleQueueProcessing(context: Context? = null) {
+            val mgr = _manager ?: return
+            if (!Preferences.isTelegramConfigured() || !Preferences.getBoolean(Preferences.isAutoBackupEnabledKey, true)) {
+                return
+            }
+            val constraints = getConstraints(isManual = false)
+            val queueRequest = OneTimeWorkRequestBuilder<PeriodicPhotoBackupWorker>()
+                .setInputData(
+                    workDataOf(
+                        PeriodicPhotoBackupWorker.KEY_COMPRESSION_THRESHOLD to 1024 * 50L,
+                        PeriodicPhotoBackupWorker.KEY_UPLOAD_TYPE to "auto_periodic"
+                    )
+                )
+                .setConstraints(constraints)
+                .setBackoffCriteria(
+                    backoffPolicy = BackoffPolicy.LINEAR,
+                    duration = Duration.ofSeconds(30)
+                )
+                .addTag("auto_backup")
+                .build()
+
+            mgr.enqueueUniqueWork(
+                "QueueProcessingBackupWork",
+                ExistingWorkPolicy.KEEP,
+                queueRequest
+            )
         }
 
         fun scheduleDelayedRetry(delayMs: Long) {
@@ -144,11 +173,10 @@ object WorkModule {
     object SyncMediaStore {
 
         private val periodicSyncMediaStoreRequest =
-            PeriodicWorkRequestBuilder<SyncDbMediaStoreWorker>(Duration.ofDays(1))
-                .setInitialDelay(Duration.ofDays(1))
+            PeriodicWorkRequestBuilder<SyncDbMediaStoreWorker>(Duration.ofHours(2))
                 .setBackoffCriteria(
                     backoffPolicy = BackoffPolicy.LINEAR,
-                    duration = Duration.ofMinutes(40)
+                    duration = Duration.ofMinutes(15)
                 )
                 .build()
 
@@ -173,8 +201,36 @@ object WorkModule {
             )
         }
 
+        fun scheduleContentObserverWork(context: Context? = null) {
+            val mgr = _manager ?: return
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                try {
+                    val constraints = Constraints.Builder()
+                        .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+                        .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+                        .setTriggerContentMaxDelay(Duration.ofMinutes(1))
+                        .setTriggerContentUpdateDelay(Duration.ofSeconds(5))
+                        .build()
+
+                    val observerWork = OneTimeWorkRequestBuilder<SyncDbMediaStoreWorker>()
+                        .setConstraints(constraints)
+                        .addTag("media_store_observer")
+                        .build()
+
+                    mgr.enqueueUniqueWork(
+                        "MediaStoreObserverWork",
+                        ExistingWorkPolicy.KEEP,
+                        observerWork
+                    )
+                } catch (e: Exception) {
+                    android.util.Log.w("WorkModule", "Failed to schedule MediaStoreObserverWork: ${e.message}")
+                }
+            }
+        }
+
         fun cancel() {
             manager.cancelUniqueWork(SYNC_MEDIA_STORE_WORK)
+            manager.cancelUniqueWork("MediaStoreObserverWork")
         }
     }
 

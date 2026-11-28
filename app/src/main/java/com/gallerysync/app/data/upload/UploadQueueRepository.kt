@@ -10,6 +10,9 @@ import com.gallerysync.app.data.localdb.entities.Photo
 import com.gallerysync.app.data.localdb.entities.UploadQueue
 import com.gallerysync.app.data.upload.TelegramUploadDispatcher.UploadError
 import com.gallerysync.app.utils.ContentHasher
+import com.gallerysync.app.utils.getFileName
+import com.gallerysync.app.utils.getFileSize
+import com.gallerysync.app.workers.WorkModule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -76,24 +79,67 @@ object UploadQueueRepository {
                     continue
                 }
 
-                // 2. Hash-based cloud deduplication check
-                val hash = photo.contentHash ?: run {
-                    try {
-                        ContentHasher.computeHash(context, photo.pathUri.toUri())
-                    } catch (_: Exception) {
-                        null
+                // 2a. Multi-tier cloud deduplication: localId check
+                val cloudByLocalId = remotePhotoDao.getByLocalId(photo.localId)
+                if (cloudByLocalId != null) {
+                    Log.d(TAG, "Deduplication: ${photo.localId} already exists in cloud by localId (remoteId=${cloudByLocalId.remoteId})")
+                    photoDao.updateRemoteIdForLocalId(photo.localId, cloudByLocalId.remoteId)
+                    photoDao.updateUploadStatus(photo.localId, "DONE", cloudByLocalId.uploadedAt)
+                    if (cloudByLocalId.previewRemoteId != null) {
+                        photoDao.updatePreviewRemoteId(photo.localId, cloudByLocalId.previewRemoteId)
                     }
+                    continue
                 }
+
+                // 2b. Chunked backup deduplication check
+                val chunkedMatch = database.chunkedBackupDao().findMatchingBackup(photo.localId)
+                if (chunkedMatch != null && !chunkedMatch.manifestFileId.isNullOrBlank()) {
+                    Log.d(TAG, "Deduplication: ${photo.localId} already exists in chunked cloud (manifestId=${chunkedMatch.manifestFileId})")
+                    photoDao.updateRemoteIdForLocalId(photo.localId, chunkedMatch.manifestFileId!!)
+                    photoDao.updateUploadStatus(photo.localId, "DONE", chunkedMatch.createdAt)
+                    continue
+                }
+
+                // 2c. Hash-based cloud deduplication check (if hash already known)
+                var hash = photo.contentHash
                 if (hash != null) {
-                    if (photo.contentHash == null) {
-                        photoDao.updateContentHash(photo.localId, hash)
-                    }
                     val cloudExisting = remotePhotoDao.getByContentHash(hash)
                     if (cloudExisting != null) {
                         Log.d(TAG, "Deduplication: ${photo.localId} already exists in cloud with remoteId=${cloudExisting.remoteId}")
                         photoDao.updateRemoteIdForLocalId(photo.localId, cloudExisting.remoteId)
-                        photoDao.updateUploadStatus(photo.localId, "DONE", System.currentTimeMillis())
+                        photoDao.updateUploadStatus(photo.localId, "DONE", cloudExisting.uploadedAt)
                         continue
+                    }
+                }
+
+                // 2d. FileName + FileSize deduplication check
+                if (photo.pathUri.isNotBlank()) {
+                    val uri = photo.pathUri.toUri()
+                    val fileName = getFileName(context.contentResolver, uri)
+                    val fileSize = getFileSize(context.contentResolver, uri)
+                    if (fileName != null && fileSize != null && fileSize > 0L) {
+                        val cloudByNameAndSize = remotePhotoDao.getByFileNameAndSize(fileName, fileSize)
+                        if (cloudByNameAndSize != null) {
+                            Log.d(TAG, "Deduplication: ${photo.localId} matched by fileName+size in cloud (remoteId=${cloudByNameAndSize.remoteId})")
+                            photoDao.updateRemoteIdForLocalId(photo.localId, cloudByNameAndSize.remoteId)
+                            photoDao.updateUploadStatus(photo.localId, "DONE", cloudByNameAndSize.uploadedAt)
+                            continue
+                        }
+                    }
+                }
+
+                // 2e. Bounded hash calculation fallback for small batches
+                if (hash == null && photos.size <= 5 && photo.pathUri.isNotBlank()) {
+                    hash = runCatching { ContentHasher.computeHash(context, photo.pathUri.toUri()) }.getOrNull()
+                    if (hash != null) {
+                        photoDao.updateContentHash(photo.localId, hash)
+                        val cloudExisting = remotePhotoDao.getByContentHash(hash)
+                        if (cloudExisting != null) {
+                            Log.d(TAG, "Deduplication: ${photo.localId} already exists in cloud with remoteId=${cloudExisting.remoteId}")
+                            photoDao.updateRemoteIdForLocalId(photo.localId, cloudExisting.remoteId)
+                            photoDao.updateUploadStatus(photo.localId, "DONE", cloudExisting.uploadedAt)
+                            continue
+                        }
                     }
                 }
 
@@ -155,7 +201,16 @@ object UploadQueueRepository {
             }
         }
 
-        Log.i(TAG, "Enqueued $enqueuedCount media items for backup (batch size: ${photos.size})")
+        if (enqueuedCount > 0) {
+            Log.i(TAG, "Enqueued $enqueuedCount media items for backup (batch size: ${photos.size})")
+            if (workerType != "manual_backup" && workerType != "instant") {
+                try {
+                    WorkModule.PeriodicBackup.scheduleQueueProcessing(context)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not schedule queue processing: ${e.message}")
+                }
+            }
+        }
         enqueuedCount
     }
 

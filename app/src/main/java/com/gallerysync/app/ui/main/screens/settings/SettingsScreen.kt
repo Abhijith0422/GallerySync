@@ -515,6 +515,8 @@ fun SettingsScreen(modifier: Modifier = Modifier.clip(RoundedCornerShape(32.dp))
                                             isAutoPhotoBackupEnabled = true
                                             Preferences.edit { putBoolean(Preferences.isAutoBackupEnabledKey, true) }
                                             scope.launch(Dispatchers.IO) {
+                                                val reconciled = com.gallerysync.app.data.localdb.recovery.InstallRecoveryManager.reconcileLocalPhotosWithRemoteHistory(context)
+                                                android.util.Log.i("SettingsScreen", "Reconciled $reconciled photos with cloud before releasing holding")
                                                 val releasedCount = DbHolder.database.photoDao().releaseAllHoldingToPending()
                                                 android.util.Log.i("SettingsScreen", "Released $releasedCount holding photos to pending for Sync All Photos")
                                                 WorkModule.PeriodicBackup.enqueue()
@@ -749,6 +751,17 @@ fun SettingsScreen(modifier: Modifier = Modifier.clip(RoundedCornerShape(32.dp))
                                 Preferences.setSyncNewOnlyTimestamp(now)
                                 Preferences.setSyncMode(Preferences.SYNC_MODE_NEW_ONLY)
                                 currentSyncMode = "Only new photos"
+                                scope.launch(Dispatchers.IO) {
+                                    try {
+                                        val wm = WorkManager.getInstance(context)
+                                        wm.cancelAllWorkByTag("manual_backup")
+                                        wm.cancelAllWorkByTag("instant_upload")
+                                    } catch (_: Exception) {}
+                                    WorkModule.PeriodicBackup.cancel()
+                                    val cleared = UploadQueueRepository.clearActiveQueue()
+                                    android.util.Log.i("SettingsScreen", "Cleared $cleared items on switch to Only new photos")
+                                    WorkModule.PeriodicBackup.enqueue(onlySchedule = true)
+                                }
                                 scope.launch {
                                     context.toastFromMainThread("Will only sync photos added from now on")
                                 }
@@ -756,6 +769,13 @@ fun SettingsScreen(modifier: Modifier = Modifier.clip(RoundedCornerShape(32.dp))
                                 Preferences.setSyncMode(Preferences.SYNC_MODE_ALL)
                                 Preferences.setSyncNewOnlyTimestamp(0L)
                                 currentSyncMode = "All photos"
+                                scope.launch(Dispatchers.IO) {
+                                    val reconciled = com.gallerysync.app.data.localdb.recovery.InstallRecoveryManager.reconcileLocalPhotosWithRemoteHistory(context)
+                                    android.util.Log.i("SettingsScreen", "Reconciled $reconciled photos with cloud before releasing holding")
+                                    val releasedCount = DbHolder.database.photoDao().releaseAllHoldingToPending()
+                                    android.util.Log.i("SettingsScreen", "Released $releasedCount holding photos to pending for Sync All Photos")
+                                    WorkModule.PeriodicBackup.enqueue()
+                                }
                                 scope.launch {
                                     context.toastFromMainThread("Will sync all existing and new photos")
                                 }

@@ -46,6 +46,7 @@ class SyncDbMediaStoreWorker(
 
             // 3. Stream and index media in bounded batches of 200
             var totalIndexed = 0
+            val newlyIndexedPhotos = mutableListOf<Pair<com.gallerysync.app.data.localdb.entities.Photo, Long>>()
             val totalScanned = MediaStoreScanner.scanAllInBatches(context, batchSize = 200) { batch ->
                 val photos = batch.map { item ->
                     val itemTimestampMs = maxOf(item.dateAdded, item.dateModified) * 1000L
@@ -58,8 +59,15 @@ class SyncDbMediaStoreWorker(
                     item.toPhoto(defaultUploadStatus = status)
                 }
                 val insertedRowIds = photoDao.insertPhotos(*photos.toTypedArray())
-                val newInserts = insertedRowIds.count { it != -1L }
-                totalIndexed += newInserts
+                photos.forEachIndexed { index, photo ->
+                    if (insertedRowIds.getOrNull(index) != -1L) {
+                        totalIndexed++
+                        if (photo.uploadStatus == com.gallerysync.app.data.localdb.entities.Photo.STATUS_NONE) {
+                            val itemTimestampMs = maxOf(batch[index].dateAdded, batch[index].dateModified) * 1000L
+                            newlyIndexedPhotos.add(photo to itemTimestampMs)
+                        }
+                    }
+                }
 
                 // For existing items that were inserted before v11, backfill dimensions/duration if missing
                 batch.forEach { item ->
@@ -89,6 +97,24 @@ class SyncDbMediaStoreWorker(
 
             // 4. Safe deletion check (strictly guarded: only runs if FullAccess is granted)
             MediaStoreScanner.pruneDeletedMedia(context, photoDao)
+
+            // 5. If new photos were indexed after baseline and auto-backup is enabled, enqueue them
+            if (newlyIndexedPhotos.isNotEmpty() && isBaselineDone && com.gallerysync.app.data.localdb.Preferences.isTelegramConfigured() && com.gallerysync.app.data.localdb.Preferences.getBoolean(com.gallerysync.app.data.localdb.Preferences.isAutoBackupEnabledKey, true)) {
+                val syncMode = com.gallerysync.app.data.localdb.Preferences.getSyncMode()
+                val newOnlyTimestamp = com.gallerysync.app.data.localdb.Preferences.getSyncNewOnlyTimestamp()
+                val photosToEnqueue = if (syncMode == com.gallerysync.app.data.localdb.Preferences.SYNC_MODE_NEW_ONLY && newOnlyTimestamp > 0L) {
+                    newlyIndexedPhotos.filter { it.second >= newOnlyTimestamp }.map { it.first }
+                } else {
+                    newlyIndexedPhotos.map { it.first }
+                }
+                if (photosToEnqueue.isNotEmpty()) {
+                    Log.i(TAG, "Auto-enqueueing ${photosToEnqueue.size} newly discovered media items for backup")
+                    com.gallerysync.app.data.upload.UploadQueueRepository.enqueueMediaForBackup(context, photosToEnqueue, workerType = "auto")
+                }
+            }
+
+            // 6. Re-arm background content observer trigger
+            WorkModule.SyncMediaStore.scheduleContentObserverWork(context)
 
             Result.success()
         } catch (e: Exception) {

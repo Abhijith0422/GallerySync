@@ -23,6 +23,8 @@ import com.gallerysync.app.data.localdb.entities.SyncMetadata
 import com.gallerysync.app.data.localdb.entities.VideoChunk
 import com.gallerysync.app.data.localdb.entities.VideoChunkStatus
 import com.gallerysync.app.utils.ContentHasher
+import com.gallerysync.app.utils.getFileName
+import com.gallerysync.app.utils.getFileSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -150,7 +152,7 @@ object InstallRecoveryManager {
 
     /**
      * Reconciles unverified local media (in HOLDING or NONE state) with remote records
-     * by matching content SHA-256 or local IDs.
+     * by matching local IDs, content SHA-256, fileName + fileSize, or chunked manifests.
      * Transitions matched media to Photo.STATUS_DONE with the verified remoteId.
      *
      * @return Number of local media items reconciled.
@@ -161,41 +163,98 @@ object InstallRecoveryManager {
     ): Int = withContext(Dispatchers.IO) {
         val photoDao = database.photoDao()
         val remotePhotoDao = database.remotePhotoDao()
+        val chunkedBackupDao = database.chunkedBackupDao()
 
         val allRemote = remotePhotoDao.getAll()
-        if (allRemote.isEmpty()) return@withContext 0
+        val allChunked = chunkedBackupDao.getAll()
+        if (allRemote.isEmpty() && allChunked.isEmpty()) return@withContext 0
 
         val remoteByHash = allRemote.filter { !it.contentHash.isNullOrBlank() }.associateBy { it.contentHash!! }
         val remoteByLocalId = allRemote.filter { !it.localId.isNullOrBlank() }.associateBy { it.localId!! }
+        val remoteByNameAndSize = allRemote.filter { !it.fileName.isNullOrBlank() && it.fileSize != null && it.fileSize > 0L }
+            .associateBy { "${it.fileName}_${it.fileSize}" }
+
+        val chunkedByLocalId = allChunked.associateBy { it.localId }
+        val chunkedBySha256 = allChunked.filter { !it.fileSha256.isNullOrBlank() }.associateBy { it.fileSha256!! }
+        val chunkedByNameAndSize = allChunked.filter { it.fileSize > 0L }.associateBy { "${it.fileName}_${it.fileSize}" }
 
         val unverifiedPhotos = photoDao.getAll().filter { it.remoteId == null }
         var matchedCount = 0
 
         for (photo in unverifiedPhotos) {
-            // 1. Match by content hash if available
-            var hash = photo.contentHash
-            if (hash == null) {
-                hash = runCatching { ContentHasher.computeHash(context, photo.pathUri.toUri()) }.getOrNull()
-                if (hash != null) {
-                    photoDao.updateContentHash(photo.localId, hash)
+            // 1. Fast match: by localId if from same device
+            var matchingRemote = remoteByLocalId[photo.localId]
+            var matchedManifestId: String? = null
+            var matchedUploadedAt = matchingRemote?.uploadedAt ?: System.currentTimeMillis()
+
+            if (matchingRemote == null) {
+                val matchingChunk = chunkedByLocalId[photo.localId]
+                if (matchingChunk != null && !matchingChunk.manifestFileId.isNullOrBlank()) {
+                    matchedManifestId = matchingChunk.manifestFileId
+                    matchedUploadedAt = matchingChunk.createdAt
                 }
             }
 
-            var matchingRemote: RemotePhoto? = null
-            if (hash != null) {
-                matchingRemote = remoteByHash[hash]
+            // 2. Fast match: by contentHash if already present on photo
+            if (matchingRemote == null && matchedManifestId == null && !photo.contentHash.isNullOrBlank()) {
+                matchingRemote = remoteByHash[photo.contentHash]
+                if (matchingRemote == null) {
+                    val matchingChunk = chunkedBySha256[photo.contentHash]
+                    if (matchingChunk != null && !matchingChunk.manifestFileId.isNullOrBlank()) {
+                        matchedManifestId = matchingChunk.manifestFileId
+                        matchedUploadedAt = matchingChunk.createdAt
+                    }
+                }
             }
 
-            // 2. Match by localId if from same device
-            if (matchingRemote == null) {
-                matchingRemote = remoteByLocalId[photo.localId]
+            // 3. Fast match: by fileName + fileSize
+            if (matchingRemote == null && matchedManifestId == null && photo.pathUri.isNotBlank()) {
+                val uri = photo.pathUri.toUri()
+                val fileName = getFileName(context.contentResolver, uri)
+                val fileSize = getFileSize(context.contentResolver, uri)
+                if (fileName != null && fileSize != null && fileSize > 0L) {
+                    val key = "${fileName}_${fileSize}"
+                    matchingRemote = remoteByNameAndSize[key]
+                    if (matchingRemote == null) {
+                        val matchingChunk = chunkedByNameAndSize[key]
+                        if (matchingChunk != null && !matchingChunk.manifestFileId.isNullOrBlank()) {
+                            matchedManifestId = matchingChunk.manifestFileId
+                            matchedUploadedAt = matchingChunk.createdAt
+                        }
+                    }
+                }
             }
 
-            if (matchingRemote != null) {
-                photoDao.updateRemoteIdForLocalId(photo.localId, matchingRemote.remoteId)
-                photoDao.updateUploadStatus(photo.localId, Photo.STATUS_DONE, matchingRemote.uploadedAt)
+            // 4. Slow fallback match: compute content SHA-256 if still unmatched and not already hashed
+            var computedHash: String? = null
+            if (matchingRemote == null && matchedManifestId == null && photo.contentHash == null && photo.pathUri.isNotBlank()) {
+                computedHash = runCatching { ContentHasher.computeHash(context, photo.pathUri.toUri()) }.getOrNull()
+                if (computedHash != null) {
+                    photoDao.updateContentHash(photo.localId, computedHash)
+                    matchingRemote = remoteByHash[computedHash]
+                    if (matchingRemote == null) {
+                        val matchingChunk = chunkedBySha256[computedHash]
+                        if (matchingChunk != null && !matchingChunk.manifestFileId.isNullOrBlank()) {
+                            matchedManifestId = matchingChunk.manifestFileId
+                            matchedUploadedAt = matchingChunk.createdAt
+                        }
+                    }
+                }
+            }
+
+            val finalRemoteId = matchingRemote?.remoteId ?: matchedManifestId
+            val finalUploadedAt = matchingRemote?.uploadedAt ?: matchedUploadedAt
+            if (finalRemoteId != null) {
+                photoDao.updateRemoteIdForLocalId(photo.localId, finalRemoteId)
+                photoDao.updateUploadStatus(photo.localId, Photo.STATUS_DONE, finalUploadedAt)
+                if (matchingRemote?.previewRemoteId != null) {
+                    photoDao.updatePreviewRemoteId(photo.localId, matchingRemote.previewRemoteId!!)
+                }
+                if (photo.contentHash == null && matchingRemote?.contentHash != null) {
+                    photoDao.updateContentHash(photo.localId, matchingRemote.contentHash!!)
+                }
                 matchedCount++
-                Log.d(TAG, "Reconciled local photo ${photo.localId} with remoteId ${matchingRemote.remoteId} (hash=$hash)")
+                Log.d(TAG, "Reconciled local photo ${photo.localId} with remoteId $finalRemoteId")
             }
         }
 

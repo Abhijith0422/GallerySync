@@ -79,6 +79,23 @@ class App : Application(), androidx.work.Configuration.Provider {
             } catch (e: Exception) {
                 android.util.Log.e("App", "Error recovering stale uploads on startup", e)
             }
+            try {
+                // Ensure background auto-sync and observers are active if enabled
+                if (Preferences.isTelegramConfigured() && Preferences.getBoolean(Preferences.isAutoBackupEnabledKey, true)) {
+                    WorkModule.PeriodicBackup.enqueue(onlySchedule = true)
+                    WorkModule.SyncMediaStore.enqueuePeriodic()
+                    WorkModule.SyncMediaStore.scheduleContentObserverWork(applicationContext)
+                    val pendingCount = DbHolder.database.uploadQueueDao().getPending().size
+                    if (pendingCount > 0) {
+                        WorkModule.PeriodicBackup.scheduleQueueProcessing(applicationContext)
+                    }
+                }
+                if (Preferences.getBoolean(Preferences.isAutoCloudBackupEnabledKey, true)) {
+                    WorkModule.DailyDatabaseBackup.enqueuePeriodic()
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("App", "Error initializing background work on startup", e)
+            }
         }
     }
 

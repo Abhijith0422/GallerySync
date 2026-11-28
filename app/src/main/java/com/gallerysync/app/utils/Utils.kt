@@ -43,6 +43,14 @@ fun getFileName(contentResolver: ContentResolver, uri: Uri): String? {
     return fileName
 }
 
+fun getFileSize(contentResolver: ContentResolver, uri: Uri): Long? {
+    return try {
+        contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+    } catch (_: Exception) {
+        null
+    }
+}
+
 fun getMimeTypeFromUri(contentResolver: ContentResolver, uri: Uri): String? {
     val mimeType = if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
         contentResolver.getType(uri)
