@@ -36,6 +36,10 @@ object ImageLoaderModule {
         Log.d(TAG, "sharedDiskCache created")
 
         val okHttpClient = OkHttpClient.Builder()
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 16
+            })
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)

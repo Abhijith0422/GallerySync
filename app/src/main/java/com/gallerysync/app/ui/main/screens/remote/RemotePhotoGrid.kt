@@ -642,16 +642,21 @@ fun CloudPhotoItem(
     )
 
     // Local file / thumbnail fallback: 0 KB network cost and instant load
-    val inMemoryLocalUri = remember(remotePhoto?.localId, remotePhoto?.remoteId, localPhotoMap) {
+    val inMemoryLocalUri = remember(remotePhoto?.localId, remotePhoto?.remoteId, remotePhoto?.contentHash, localPhotoMap) {
         remotePhoto?.localId?.let { localPhotoMap[it] } 
             ?: remotePhoto?.remoteId?.let { localPhotoMap[it] }
+            ?: remotePhoto?.contentHash?.let { localPhotoMap[it] }
     }
-    var localResolvedUri by remember(remotePhoto?.localId) { mutableStateOf(inMemoryLocalUri) }
+    var localResolvedUri by remember(remotePhoto?.localId, remotePhoto?.contentHash) { mutableStateOf(inMemoryLocalUri) }
 
-    LaunchedEffect(remotePhoto?.localId, inMemoryLocalUri) {
-        if (localResolvedUri == null && remotePhoto?.localId != null) {
+    LaunchedEffect(remotePhoto?.localId, remotePhoto?.contentHash, inMemoryLocalUri) {
+        if (localResolvedUri == null) {
             val found: String? = withContext(Dispatchers.IO) {
-                DbHolder.database.photoDao().getByLocalId(remotePhoto.localId)?.pathUri
+                if (remotePhoto?.localId != null) {
+                    DbHolder.database.photoDao().getByLocalId(remotePhoto.localId)?.pathUri
+                } else if (remotePhoto?.contentHash != null) {
+                    DbHolder.database.photoDao().getByContentHash(remotePhoto.contentHash)?.pathUri
+                } else null
             }
             if (found != null) {
                 localResolvedUri = found
@@ -659,7 +664,8 @@ fun CloudPhotoItem(
         }
     }
 
-    val effectiveLocalUri = localResolvedUri ?: inMemoryLocalUri
+    var localLoadFailed by remember(localResolvedUri ?: inMemoryLocalUri) { mutableStateOf(false) }
+    val effectiveLocalUri = if (localLoadFailed) null else (localResolvedUri ?: inMemoryLocalUri)
     val isVideo = remotePhoto?.mediaType == "VIDEO" || 
         remotePhoto?.photoType?.lowercase() in listOf("mp4", "mkv", "mov", "webm", "3gp", "avi", "m4v") ||
         remotePhoto?.fileName?.let { name -> listOf(".mp4", ".mkv", ".mov", ".webm", ".3gp", ".avi", ".m4v").any { name.endsWith(it, ignoreCase = true) } } == true
@@ -727,6 +733,11 @@ fun CloudPhotoItem(
                             ImageRequest.Builder(context)
                                 .data(effectiveLocalUri.toUri())
                                 .size(180, 180)
+                                .listener(
+                                    onError = { _, _ ->
+                                        localLoadFailed = true
+                                    }
+                                )
                                 .allowHardware(true)
                                 .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
                                 .crossfade(200)

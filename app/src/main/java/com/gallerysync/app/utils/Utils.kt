@@ -456,7 +456,7 @@ suspend fun uploadPreviewFile(
  * Whether sync image preview is enabled in settings.
  */
 fun isSyncImagePreviewEnabled(): Boolean =
-    Preferences.getBoolean(Preferences.syncImagePreviewKey, false)
+    Preferences.getBoolean(Preferences.syncImagePreviewKey, true)
 
 /**
  * Returns the configured preview size in bytes.

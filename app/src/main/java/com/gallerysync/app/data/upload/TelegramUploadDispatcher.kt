@@ -229,17 +229,21 @@ object TelegramUploadDispatcher {
             // 5. Build caption with metadata and tags
             val caption = buildCaption(context, photo, uri)
 
-            // 5b. Generate & upload 20-40 KB video frame thumbnail preview if not already provided
+            // 5b. Generate & upload 20-40 KB preview thumbnail if not already provided
             var effectivePreviewId = previewId
             var effectivePreviewMessageId = previewMessageId
-            if (dispatchType != UploadDispatchType.DOCUMENT_IMAGE && effectivePreviewId == null) {
+            if (effectivePreviewId == null) {
                 try {
-                    val vPreview = com.gallerysync.app.utils.generateVideoPreview(context, uri)
-                    if (vPreview != null) {
+                    val previewFile = if (dispatchType == UploadDispatchType.DOCUMENT_IMAGE) {
+                        com.gallerysync.app.utils.generatePreview(context, uri)
+                    } else {
+                        com.gallerysync.app.utils.generateVideoPreview(context, uri)
+                    }
+                    if (previewFile != null) {
                         val (uploadedPId, uploadedPMsgId) = com.gallerysync.app.utils.uploadPreviewFile(
                             botApi = botApi,
                             channelId = channelId,
-                            file = vPreview,
+                            file = previewFile,
                             contentHash = photo.contentHash,
                             messageThreadId = messageThreadId,
                             topicName = topicName
@@ -249,10 +253,10 @@ object TelegramUploadDispatcher {
                         if (uploadedPId != null) {
                             DbHolder.database.photoDao().updatePreviewRemoteId(photo.localId, uploadedPId)
                         }
-                        vPreview.delete()
+                        previewFile.delete()
                     }
                 } catch (e: Throwable) {
-                    Log.w(TAG, "Failed generating video preview for direct upload ${photo.localId}", e)
+                    Log.w(TAG, "Failed generating preview for upload ${photo.localId}", e)
                 }
             }
 

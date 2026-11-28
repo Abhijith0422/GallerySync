@@ -238,11 +238,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val localPhotoMap: StateFlow<Map<String, String>> by lazy {
-        allLocalPhotos.map { list ->
-            val map = HashMap<String, String>(list.size * 2)
-            list.forEach { p ->
+        combine(
+            mediaStorePhotos,
+            DbHolder.database.photoDao().getAllFlow()
+        ) { msList, dbList ->
+            val map = HashMap<String, String>((msList.size + dbList.size) * 2)
+            // 1. From MediaStore scan
+            msList.forEach { p ->
                 if (p.localId.isNotBlank()) map[p.localId] = p.pathUri
                 if (!p.remoteId.isNullOrBlank()) map[p.remoteId!!] = p.pathUri
+            }
+            // 2. From Room Database (includes contentHash and synced remoteId)
+            dbList.forEach { p ->
+                if (p.localId.isNotBlank()) map[p.localId] = p.pathUri
+                if (!p.remoteId.isNullOrBlank()) map[p.remoteId!!] = p.pathUri
+                if (!p.contentHash.isNullOrBlank()) map[p.contentHash!!] = p.pathUri
             }
             map
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
