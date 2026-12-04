@@ -53,6 +53,12 @@ google-services.json
 
 *.txt
 /builderrors.md
+*.db
+*.sqlite
+GallerySync_Backup_*.json
+.vscode/
+/*.png
+/*.xml
 
 # ===== Exceptions =====
 
