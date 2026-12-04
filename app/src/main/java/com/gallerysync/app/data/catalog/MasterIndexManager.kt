@@ -140,7 +140,7 @@ class MasterIndexManager(
             var activeManifests = mergedManifests
             val nextGeneration = baseIndex.generation + 1L
 
-            if (activeManifests.size > ManifestShard.MAX_SHARD_MANIFESTS) {
+            while (activeManifests.size > ManifestShard.MAX_SHARD_MANIFESTS) {
                 Log.i(TAG, "Active manifests (${activeManifests.size}) exceed max bound (${ManifestShard.MAX_SHARD_MANIFESTS}). Sharding oldest manifests...")
                 val manifestsToShard = activeManifests.take(ManifestShard.MAX_SHARD_MANIFESTS)
                 activeManifests = activeManifests.drop(ManifestShard.MAX_SHARD_MANIFESTS)
@@ -212,7 +212,7 @@ class MasterIndexManager(
             // 6. Check sharding threshold (1,000 records per shard)
             val shardsList = baseIndex.shards.toMutableList()
 
-            if (allActiveRecords.size > CatalogShard.MAX_SHARD_RECORDS) {
+            while (allActiveRecords.size > CatalogShard.MAX_SHARD_RECORDS) {
                 Log.i(TAG, "Active media records (${allActiveRecords.size}) exceed max bound (${CatalogShard.MAX_SHARD_RECORDS}). Sharding oldest records...")
                 val recordsToShard = allActiveRecords.take(CatalogShard.MAX_SHARD_RECORDS)
                 allActiveRecords = allActiveRecords.drop(CatalogShard.MAX_SHARD_RECORDS)

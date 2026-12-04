@@ -232,9 +232,12 @@ object TelegramUploadDispatcher {
             // 5b. Generate & upload 20-40 KB preview thumbnail if not already provided
             var effectivePreviewId = previewId
             var effectivePreviewMessageId = previewMessageId
-            if (effectivePreviewId == null) {
+            val shouldGeneratePreview = dispatchType != UploadDispatchType.DOCUMENT_IMAGE ||
+                com.gallerysync.app.utils.isSyncImagePreviewEnabled()
+            if (effectivePreviewId == null && shouldGeneratePreview) {
+                var previewFile: File? = null
                 try {
-                    val previewFile = if (dispatchType == UploadDispatchType.DOCUMENT_IMAGE) {
+                    previewFile = if (dispatchType == UploadDispatchType.DOCUMENT_IMAGE) {
                         com.gallerysync.app.utils.generatePreview(context, uri)
                     } else {
                         com.gallerysync.app.utils.generateVideoPreview(context, uri)
@@ -253,10 +256,11 @@ object TelegramUploadDispatcher {
                         if (uploadedPId != null) {
                             DbHolder.database.photoDao().updatePreviewRemoteId(photo.localId, uploadedPId)
                         }
-                        previewFile.delete()
                     }
                 } catch (e: Throwable) {
                     Log.w(TAG, "Failed generating preview for upload ${photo.localId}", e)
+                } finally {
+                    previewFile?.delete()
                 }
             }
 
@@ -544,9 +548,17 @@ object TelegramUploadDispatcher {
     }
 
     private fun compressImageFile(file: File, mimeType: String) {
+        var bitmap: android.graphics.Bitmap? = null
         try {
-            val bytes = file.readBytes()
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
+            var sampleSize = 1
+            val maxDim = 4096
+            while (boundsOpts.outWidth / sampleSize > maxDim || boundsOpts.outHeight / sampleSize > maxDim) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            bitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return
             val format = when (mimeType) {
                 "image/png" -> Bitmap.CompressFormat.PNG
                 "image/webp" -> Bitmap.CompressFormat.WEBP
@@ -566,6 +578,8 @@ object TelegramUploadDispatcher {
             file.writeBytes(outputBytes)
         } catch (e: Exception) {
             Log.e(TAG, "Error compressing image file", e)
+        } finally {
+            bitmap?.recycle()
         }
     }
 

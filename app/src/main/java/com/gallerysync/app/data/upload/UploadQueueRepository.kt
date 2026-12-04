@@ -291,20 +291,20 @@ object UploadQueueRepository {
                     photoDao.updateUploadStatus(localId, "SOURCE_MISSING", now)
                     Log.w(TAG, "Permanent error (source missing): queueId=$queueId, localId=$localId")
                 }
-                is UploadError.InvalidCredentials -> {
-                    uploadQueueDao.markFailed(queueId, "Invalid Telegram credentials: ${error.errorMessage}")
+                is UploadError.InvalidCredentials, is UploadError.UnsupportedFormat -> {
+                    uploadQueueDao.markFailed(queueId, error.errorMessage)
                     photoDao.updateUploadStatus(localId, "FAILED", now)
-                    Log.e(TAG, "Permanent error (invalid credentials): queueId=$queueId, localId=$localId")
+                    Log.e(TAG, "Permanent error: queueId=$queueId, localId=$localId, err=${error.errorMessage}")
                 }
                 is UploadError.RateLimited -> {
                     val waitSeconds = if (error.retryAfterSeconds > 0) error.retryAfterSeconds else 60
                     val retryAt = now + (waitSeconds * 1000L)
                     val msg = "Rate limited by Telegram (retry after ${waitSeconds}s)"
                     uploadQueueDao.markRateLimited(queueId, msg, retryAt)
-                    photoDao.updateUploadStatus(localId, "FAILED", now)
+                    photoDao.updateUploadStatus(localId, Photo.STATUS_UPLOADING, now)
                     Log.w(TAG, "Rate limited: queueId=$queueId, retry in ${waitSeconds}s")
                 }
-                is UploadError.NetworkUnavailable, is UploadError.ServerError, is UploadError.ApiError, is UploadError.UnsupportedFormat -> {
+                is UploadError.NetworkUnavailable, is UploadError.ServerError, is UploadError.ApiError -> {
                     val currentItem = uploadQueueDao.getById(queueId)
                     val retryCount = currentItem?.retryCount ?: 0
                     if (retryCount >= MAX_RETRIES) {
@@ -316,7 +316,7 @@ object UploadQueueRepository {
                         val backoffMs = calculateBackoffMs(retryCount)
                         val retryAt = now + backoffMs
                         uploadQueueDao.markRetryWait(queueId, error.errorMessage, retryAt)
-                        photoDao.updateUploadStatus(localId, "FAILED", now)
+                        photoDao.updateUploadStatus(localId, Photo.STATUS_UPLOADING, now)
                         Log.w(TAG, "Transient failure (attempt ${retryCount + 1}/$MAX_RETRIES): retry in ${backoffMs / 1000}s")
                     }
                 }

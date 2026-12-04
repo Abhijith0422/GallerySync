@@ -469,41 +469,42 @@ open class TelegramCatalogApi(
         val request = Request.Builder().url(url).get().build()
 
         try {
-            val response = client.newCall(request).execute()
-            val code = response.code
+            client.newCall(request).execute().use { response ->
+                val code = response.code
 
-            if (code == 429) {
-                val retryAfter = parseRetryAfter(response.body?.string()) ?: 30
-                return@withContext TelegramCatalogResult.RateLimited(retryAfter, "Rate limited on file download")
-            }
-            if (code == 401) {
-                return@withContext TelegramCatalogResult.Unauthorized(code, "Unauthorized token for file download")
-            }
-            if (code in 500..599) {
-                return@withContext TelegramCatalogResult.ServerError(code, "Telegram download server error: $code")
-            }
-            if (!response.isSuccessful) {
-                return@withContext TelegramCatalogResult.InvalidResponse("Download failed with HTTP $code")
-            }
+                if (code == 429) {
+                    val retryAfter = parseRetryAfter(response.body?.string()) ?: 30
+                    return@withContext TelegramCatalogResult.RateLimited(retryAfter, "Rate limited on file download")
+                }
+                if (code == 401) {
+                    return@withContext TelegramCatalogResult.Unauthorized(code, "Unauthorized token for file download")
+                }
+                if (code in 500..599) {
+                    return@withContext TelegramCatalogResult.ServerError(code, "Telegram download server error: $code")
+                }
+                if (!response.isSuccessful) {
+                    return@withContext TelegramCatalogResult.InvalidResponse("Download failed with HTTP $code")
+                }
 
-            val body = response.body
-                ?: return@withContext TelegramCatalogResult.InvalidResponse("Empty download response body")
+                val body = response.body
+                    ?: return@withContext TelegramCatalogResult.InvalidResponse("Empty download response body")
 
-            val contentLength = body.contentLength()
-            if (contentLength > maxSizeBytes) {
-                return@withContext TelegramCatalogResult.InvalidResponse(
-                    "File size ($contentLength bytes) exceeds maximum allowable limit ($maxSizeBytes bytes)"
-                )
+                val contentLength = body.contentLength()
+                if (contentLength > maxSizeBytes) {
+                    return@withContext TelegramCatalogResult.InvalidResponse(
+                        "File size ($contentLength bytes) exceeds maximum allowable limit ($maxSizeBytes bytes)"
+                    )
+                }
+
+                val bytes = body.bytes()
+                if (bytes.size > maxSizeBytes) {
+                    return@withContext TelegramCatalogResult.InvalidResponse(
+                        "Downloaded file bytes (${bytes.size}) exceeds limit ($maxSizeBytes)"
+                    )
+                }
+
+                TelegramCatalogResult.Success(bytes)
             }
-
-            val bytes = body.bytes()
-            if (bytes.size > maxSizeBytes) {
-                return@withContext TelegramCatalogResult.InvalidResponse(
-                    "Downloaded file bytes (${bytes.size}) exceeds limit ($maxSizeBytes)"
-                )
-            }
-
-            TelegramCatalogResult.Success(bytes)
         } catch (e: Exception) {
             mapException(e)
         }

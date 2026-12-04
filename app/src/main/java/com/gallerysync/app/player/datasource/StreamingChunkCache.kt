@@ -29,7 +29,7 @@ class StreamingChunkCache(
     private val mutex = Mutex()
     private val accessOrder = LinkedHashMap<String, Long>()
     private val downloadingJobs = mutableMapOf<String, Job>()
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
     init {
         cacheDir.mkdirs()
@@ -97,6 +97,7 @@ class StreamingChunkCache(
                 downloadChunkInternal(mediaId, chunk, botToken, file, key)
                 mutex.withLock {
                     accessOrder[key] = System.currentTimeMillis()
+                    enforceCacheLimit(setOf(key))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Prefetch failed for chunk ${chunk.index}: ${e.message}")
@@ -139,10 +140,14 @@ class StreamingChunkCache(
             downloadingJobs[key] = job
         }
 
-        job.join()
-
-        mutex.withLock {
-            downloadingJobs.remove(key)
+        try {
+            job.join()
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                mutex.withLock {
+                    downloadingJobs.remove(key)
+                }
+            }
         }
     }
 

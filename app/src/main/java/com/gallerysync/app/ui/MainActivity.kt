@@ -62,9 +62,11 @@ class MainActivity : ComponentActivity() {
         // Initialize notification channels
         NotificationHelper.createNotificationChannels(this)
 
-        // Debug database state on app startup
-        lifecycleScope.launch {
-            DatabaseDebugHelper.debugDatabaseState(this@MainActivity)
+        // Debug database state only in debug builds to avoid loading full tables into RAM on release startup
+        if (com.gallerysync.app.BuildConfig.DEBUG) {
+            lifecycleScope.launch {
+                DatabaseDebugHelper.debugDatabaseState(this@MainActivity)
+            }
         }
 
         // Initialize hash backfill for content dedup

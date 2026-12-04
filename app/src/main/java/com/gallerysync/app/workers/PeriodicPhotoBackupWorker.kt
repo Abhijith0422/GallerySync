@@ -58,8 +58,9 @@ class PeriodicPhotoBackupWorker(
                 Log.w("PeriodicBackup", "Failed to set foreground info: ${e.message}")
             }
 
-            // 1. Recover any abandoned IN_PROGRESS records from dead workers / previous sessions immediately
-            UploadQueueRepository.recoverStaleUploads(staleThresholdMs = 0L)
+            // 1. Recover any genuinely abandoned IN_PROGRESS records (default 15m stale threshold)
+            // without hijacking active uploads from another concurrent worker.
+            UploadQueueRepository.recoverStaleUploads()
 
             val uploadType = params.inputData.getString(KEY_UPLOAD_TYPE) ?: "periodic"
             val isManual = uploadType == "manual_backup"
@@ -473,14 +474,14 @@ class PeriodicPhotoBackupWorker(
                         } else {
                             Log.i("PeriodicBackup", "Chunked upload made progress (${chunkResult.completedChunks}/${chunkResult.totalChunks}) but not finished. Releasing claim and scheduling continuation.")
                             DbHolder.database.uploadQueueDao().resetStaleItem(queueItem.id)
-                            WorkModule.PeriodicBackup.enqueue(type = uploadType)
+                            WorkModule.PeriodicBackup.scheduleDelayedRetry(delayMs = 1500L, uploadType = uploadType)
                             false
                         }
                     }
                     is com.gallerysync.app.data.upload.ChunkedUploadResult.Yielded -> {
                         Log.i("PeriodicBackup", "Chunked upload yielded at boundary (${chunkResult.completedChunks}/${chunkResult.totalChunks} chunks): ${chunkResult.reason}. Releasing claim and scheduling continuation.")
                         DbHolder.database.uploadQueueDao().resetStaleItem(queueItem.id)
-                        WorkModule.PeriodicBackup.enqueue(type = uploadType)
+                        WorkModule.PeriodicBackup.scheduleDelayedRetry(delayMs = 1500L, uploadType = uploadType)
                         false
                     }
                     is com.gallerysync.app.data.upload.ChunkedUploadResult.RateLimited -> {

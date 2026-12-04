@@ -170,7 +170,8 @@ class VideoRestorationManager(
         // 1. Storage check (ensure available storage >= file size * 2 for chunked, or file size + margin)
         val stagingDir = File(job.stagingDirectory)
         stagingDir.mkdirs()
-        val requiredBytes = job.expectedFileSize + (30L * 1024 * 1024) // file size + 30 MB buffer
+        val isChunked = !job.backupId.isNullOrBlank() || job.totalChunks > 1
+        val requiredBytes = (if (isChunked) job.expectedFileSize * 2L else job.expectedFileSize) + (30L * 1024 * 1024)
         val availableBytes = getAvailableStorageBytes(stagingDir)
         if (availableBytes < requiredBytes) {
             val err = "Insufficient storage: required $requiredBytes bytes, available $availableBytes bytes"
@@ -582,6 +583,9 @@ class VideoRestorationManager(
             FileInputStream(stagedFile).use { inStream ->
                 outStream.use { out ->
                     while (true) {
+                        if (!kotlinx.coroutines.currentCoroutineContext().let { ctx -> ctx[kotlinx.coroutines.Job]?.isActive ?: true }) {
+                            return@withContext RestorationExecutionResult.Cancelled()
+                        }
                         val count = inStream.read(buffer)
                         if (count == -1) break
                         out.write(buffer, 0, count)

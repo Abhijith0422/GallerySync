@@ -158,110 +158,111 @@ open class TelegramFileDownloader(
             .build()
 
         try {
-            val response = client.newCall(request).execute()
-            val code = response.code
+            client.newCall(request).execute().use { response ->
+                val code = response.code
 
-            if (code == 429) {
-                val bodyStr = response.body?.string()
-                val retryAfter = parseRetryAfter(bodyStr) ?: 30
-                Log.w(TAG, "Rate limited downloading file: retry after ${retryAfter}s")
-                return@withContext TelegramDownloadResult.RateLimited(retryAfter, "Rate limited on file download")
-            }
-            if (code == 401) {
-                return@withContext TelegramDownloadResult.Unauthorized(code, "Unauthorized token for file download")
-            }
-            if (code == 403) {
-                return@withContext TelegramDownloadResult.PermissionDenied(code, "Access denied to download file")
-            }
-            if (code in 500..599) {
-                return@withContext TelegramDownloadResult.ServerError(code, "Telegram server error: $code")
-            }
-            if (!response.isSuccessful) {
-                return@withContext TelegramDownloadResult.InvalidResponse("Download failed with HTTP $code")
-            }
-
-            val body = response.body
-                ?: return@withContext TelegramDownloadResult.InvalidResponse("Empty response body from Telegram")
-
-            val contentLength = body.contentLength()
-            if (contentLength > RestorationConfiguration.MAX_HOSTED_TELEGRAM_DOWNLOAD_BYTES) {
-                return@withContext TelegramDownloadResult.InvalidResponse(
-                    "Content-Length ($contentLength bytes) exceeds download ceiling (${RestorationConfiguration.MAX_HOSTED_TELEGRAM_DOWNLOAD_BYTES} bytes)"
-                )
-            }
-
-            val totalExpected = if (expectedSizeBytes != null && expectedSizeBytes > 0L) {
-                expectedSizeBytes
-            } else if (contentLength > 0L) {
-                contentLength
-            } else {
-                0L
-            }
-
-            val digest = MessageDigest.getInstance("SHA-256")
-            val buffer = ByteArray(RestorationConfiguration.BUFFER_SIZE_BYTES)
-            var bytesRead = 0L
-
-            body.byteStream().use { inStream ->
-                FileOutputStream(partFile).use { outStream ->
-                    while (true) {
-                        if (isCancelled()) {
-                            Log.i(TAG, "Download cancelled cooperatively during streaming")
-                            partFile.delete()
-                            return@withContext TelegramDownloadResult.Cancelled()
-                        }
-
-                        val count = inStream.read(buffer)
-                        if (count == -1) break
-
-                        outStream.write(buffer, 0, count)
-                        digest.update(buffer, 0, count)
-                        bytesRead += count
-                        onProgress?.invoke(bytesRead, totalExpected)
-                    }
-                    outStream.flush()
+                if (code == 429) {
+                    val bodyStr = response.body?.string()
+                    val retryAfter = parseRetryAfter(bodyStr) ?: 30
+                    Log.w(TAG, "Rate limited downloading file: retry after ${retryAfter}s")
+                    return@withContext TelegramDownloadResult.RateLimited(retryAfter, "Rate limited on file download")
                 }
-            }
+                if (code == 401) {
+                    return@withContext TelegramDownloadResult.Unauthorized(code, "Unauthorized token for file download")
+                }
+                if (code == 403) {
+                    return@withContext TelegramDownloadResult.PermissionDenied(code, "Access denied to download file")
+                }
+                if (code in 500..599) {
+                    return@withContext TelegramDownloadResult.ServerError(code, "Telegram server error: $code")
+                }
+                if (!response.isSuccessful) {
+                    return@withContext TelegramDownloadResult.InvalidResponse("Download failed with HTTP $code")
+                }
 
-            // 4. Validate byte count
-            if (expectedSizeBytes != null && expectedSizeBytes > 0L && bytesRead != expectedSizeBytes) {
-                val computedHash = digest.digest().joinToString("") { "%02x".format(it) }
-                Log.e(TAG, "Byte count mismatch: expected $expectedSizeBytes, received $bytesRead")
-                partFile.delete()
-                return@withContext TelegramDownloadResult.IntegrityMismatch(
-                    expectedSha256 = expectedSha256 ?: "",
-                    actualSha256 = computedHash,
-                    expectedSize = expectedSizeBytes,
-                    actualSize = bytesRead
-                )
-            }
+                val body = response.body
+                    ?: return@withContext TelegramDownloadResult.InvalidResponse("Empty response body from Telegram")
 
-            // 5. Validate cryptographic SHA-256 checksum
-            val computedSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-            if (!expectedSha256.isNullOrBlank() && !computedSha256.equals(expectedSha256, ignoreCase = true)) {
-                Log.e(TAG, "Checksum mismatch for file! Expected $expectedSha256, computed $computedSha256")
-                partFile.delete()
-                return@withContext TelegramDownloadResult.IntegrityMismatch(
-                    expectedSha256 = expectedSha256,
-                    actualSha256 = computedSha256,
-                    expectedSize = expectedSizeBytes ?: bytesRead,
-                    actualSize = bytesRead
-                )
-            }
+                val contentLength = body.contentLength()
+                if (contentLength > RestorationConfiguration.MAX_HOSTED_TELEGRAM_DOWNLOAD_BYTES) {
+                    return@withContext TelegramDownloadResult.InvalidResponse(
+                        "Content-Length ($contentLength bytes) exceeds download ceiling (${RestorationConfiguration.MAX_HOSTED_TELEGRAM_DOWNLOAD_BYTES} bytes)"
+                    )
+                }
 
-            // 6. Promote verified part file to final destination
-            if (destinationFile.exists()) {
-                destinationFile.delete()
-            }
-            val renamed = partFile.renameTo(destinationFile)
-            if (!renamed) {
-                // Fallback copy if cross-filesystem rename fails
-                partFile.copyTo(destinationFile, overwrite = true)
-                partFile.delete()
-            }
+                val totalExpected = if (expectedSizeBytes != null && expectedSizeBytes > 0L) {
+                    expectedSizeBytes
+                } else if (contentLength > 0L) {
+                    contentLength
+                } else {
+                    0L
+                }
 
-            Log.i(TAG, "Successfully downloaded and verified $bytesRead bytes (SHA-256: $computedSha256)")
-            TelegramDownloadResult.Success(bytesRead, computedSha256)
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(RestorationConfiguration.BUFFER_SIZE_BYTES)
+                var bytesRead = 0L
+
+                body.byteStream().use { inStream ->
+                    FileOutputStream(partFile).use { outStream ->
+                        while (true) {
+                            if (isCancelled()) {
+                                Log.i(TAG, "Download cancelled cooperatively during streaming")
+                                partFile.delete()
+                                return@withContext TelegramDownloadResult.Cancelled()
+                            }
+
+                            val count = inStream.read(buffer)
+                            if (count == -1) break
+
+                            outStream.write(buffer, 0, count)
+                            digest.update(buffer, 0, count)
+                            bytesRead += count
+                            onProgress?.invoke(bytesRead, totalExpected)
+                        }
+                        outStream.flush()
+                    }
+                }
+
+                // 4. Validate byte count
+                if (expectedSizeBytes != null && expectedSizeBytes > 0L && bytesRead != expectedSizeBytes) {
+                    val computedHash = digest.digest().joinToString("") { "%02x".format(it) }
+                    Log.e(TAG, "Byte count mismatch: expected $expectedSizeBytes, received $bytesRead")
+                    partFile.delete()
+                    return@withContext TelegramDownloadResult.IntegrityMismatch(
+                        expectedSha256 = expectedSha256 ?: "",
+                        actualSha256 = computedHash,
+                        expectedSize = expectedSizeBytes,
+                        actualSize = bytesRead
+                    )
+                }
+
+                // 5. Validate cryptographic SHA-256 checksum
+                val computedSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!expectedSha256.isNullOrBlank() && !computedSha256.equals(expectedSha256, ignoreCase = true)) {
+                    Log.e(TAG, "Checksum mismatch for file! Expected $expectedSha256, computed $computedSha256")
+                    partFile.delete()
+                    return@withContext TelegramDownloadResult.IntegrityMismatch(
+                        expectedSha256 = expectedSha256,
+                        actualSha256 = computedSha256,
+                        expectedSize = expectedSizeBytes ?: bytesRead,
+                        actualSize = bytesRead
+                    )
+                }
+
+                // 6. Promote verified part file to final destination
+                if (destinationFile.exists()) {
+                    destinationFile.delete()
+                }
+                val renamed = partFile.renameTo(destinationFile)
+                if (!renamed) {
+                    // Fallback copy if cross-filesystem rename fails
+                    partFile.copyTo(destinationFile, overwrite = true)
+                    partFile.delete()
+                }
+
+                Log.i(TAG, "Successfully downloaded and verified $bytesRead bytes (SHA-256: $computedSha256)")
+                TelegramDownloadResult.Success(bytesRead, computedSha256)
+            }
         } catch (e: Exception) {
             val sanitized = TelegramDownloadException.redactCredentials(e.message)
             Log.e(TAG, "Download failed: $sanitized", e)

@@ -541,7 +541,7 @@ fun LocalPhotoGrid(
             // Wait for layout to settle (in case of restoration race condition)
             kotlinx.coroutines.delay(100)
             
-            val index = if (expanded) {
+            val index = if (isDateGroupedLayout) {
                 layoutCache.idToDateGroupedIndex[lastViewedPhotoId] ?: -1
             } else {
                 layoutCache.idToNormalIndex[lastViewedPhotoId] ?: -1

@@ -36,7 +36,7 @@ object WorkModule {
 
     // Registry mapping work UUID → photo URI for thumbnail resolution
     object WorkPhotoRegistry {
-        private val map = mutableMapOf<String, String>()
+        private val map = java.util.concurrent.ConcurrentHashMap<String, String>()
         fun register(workId: String, photoUri: String) { map[workId] = photoUri }
         fun resolve(workId: String): String? = map[workId]
         fun remove(workId: String) { map.remove(workId) }
@@ -145,10 +145,17 @@ object WorkModule {
             )
         }
 
-        fun scheduleDelayedRetry(delayMs: Long) {
+        fun scheduleDelayedRetry(delayMs: Long, uploadType: String? = null) {
             val mgr = _manager ?: return
-            val constraints = getConstraints(isManual = false)
+            val isManual = uploadType == "manual_backup"
+            val constraints = getConstraints(isManual = isManual)
             val retryRequest = OneTimeWorkRequestBuilder<PeriodicPhotoBackupWorker>()
+                .setInputData(
+                    workDataOf(
+                        PeriodicPhotoBackupWorker.KEY_COMPRESSION_THRESHOLD to 1024 * 50L,
+                        PeriodicPhotoBackupWorker.KEY_UPLOAD_TYPE to (uploadType ?: "periodic")
+                    )
+                )
                 .setConstraints(constraints)
                 .setInitialDelay(Duration.ofMillis(delayMs.coerceAtLeast(1000L)))
                 .build()

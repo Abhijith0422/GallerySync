@@ -45,29 +45,10 @@ class App : Application(), androidx.work.Configuration.Provider {
         ConnectivityObserver.init(applicationContext)
         BotApi.create()
 
-        val imageLoader = ImageLoader.Builder(this)
-            .crossfade(false)                     // disable global crossfade
-            .allowHardware(false)                 // prefer software decoding for consistent scroll
-            .bitmapConfig(Bitmap.Config.ARGB_8888) // default high quality
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(File(cacheDir, "image_cache"))
-                    .maxSizePercent(0.05) // up to 5% of disk
-                    .build()
-            }
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    .maxSizePercent(0.25) // up to 25% of app memory
-                    .build()
-            }
-            .components {
-                add(coil.decode.VideoFrameDecoder.Factory())
-            }
-            .build()
-        Coil.setImageLoader(imageLoader)
+        Coil.setImageLoader(ImageLoaderModule.defaultImageLoader)
         NotificationHelper.createNotificationChannels(this)
 
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
             try {
                 com.gallerysync.app.data.localdb.recovery.InstallRecoveryManager.checkAndInitializeBaseline(applicationContext)
             } catch (e: Exception) {

@@ -1,4 +1,4 @@
-﻿package com.gallerysync.app.workers
+package com.gallerysync.app.workers
 
 import android.content.ContentValues
 import android.content.Context
@@ -42,6 +42,8 @@ class DownloadMissingPhotosWorker(
                 val localContentHashes = allLocalPhotos.mapNotNull { it.contentHash }.toSet()
 
                 val remotePhotosNotOnDevice = allRemotePhotos.filter { remotePhoto ->
+                    remotePhoto.uploadType != "CHUNKED" &&
+                    !remotePhoto.remoteId.startsWith("CHUNKED_") &&
                     remotePhoto.remoteId !in localRemoteIds &&
                     // Content-hash dedup: skip if same content already on device
                     (remotePhoto.contentHash == null || remotePhoto.contentHash !in localContentHashes)
@@ -49,57 +51,60 @@ class DownloadMissingPhotosWorker(
 
                 val photosToInsert = mutableListOf<Photo>()
 
-                remotePhotosNotOnDevice.forEach { remotePhoto ->
-                        val byteArray = BotApi.getFile(remotePhoto.remoteId)!!
+                for (remotePhoto in remotePhotosNotOnDevice) {
+                    if (isStopped) break
+                    val byteArray = BotApi.getFile(remotePhoto.remoteId) ?: continue
+                    val mimeType = getMimeTypeFromExt(remotePhoto.photoType) ?: continue
 
-                        // Compute content hash for the downloaded file
-                        val contentHash = ContentHasher.computeHash(byteArray)
+                    // Compute content hash for the downloaded file
+                    val contentHash = ContentHasher.computeHash(byteArray)
 
-                        val inStream = ByteArrayInputStream(byteArray)
-                        val contentValues = ContentValues().apply {
-                            put(
-                                MediaStore.MediaColumns.DISPLAY_NAME,
-                                context.getString(
-                                    R.string.CloudGallery,
-                                    remotePhoto.remoteId,
-                                    remotePhoto.photoType
-                                )
+                    val inStream = ByteArrayInputStream(byteArray)
+                    val contentValues = ContentValues().apply {
+                        put(
+                            MediaStore.MediaColumns.DISPLAY_NAME,
+                            context.getString(
+                                R.string.CloudGallery,
+                                remotePhoto.remoteId,
+                                remotePhoto.photoType
                             )
-                            put(
-                                MediaStore.MediaColumns.MIME_TYPE,
-                                getMimeTypeFromExt(remotePhoto.photoType)!!
-                            )
-                            put(
-                                MediaStore.MediaColumns.RELATIVE_PATH,
-                                context.getString(R.string.download_CloudGallery)
-                            )
-                        }
-
-                        val resolver = context.contentResolver
-
-                        val uri = resolver.insert(
-                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                            contentValues
                         )
-                        if (uri != null) {
-                            inStream.use {
-                                resolver.openOutputStream(uri).use { outStream ->
-                                    inStream.copyTo(outStream!!)
-                                }
-                            }
-                            photosToInsert.add(
-                                Photo(
-                                    localId = uri.lastPathSegment!!,
-                                    remoteId = remotePhoto.remoteId,
-                                    photoType = remotePhoto.photoType,
-                                    pathUri = uri.toString(),
-                                    contentHash = contentHash,
-                                    uploadStatus = "DONE",
-                                    deviceId = deviceId
-                                )
-                            )
-                        }
+                        put(
+                            MediaStore.MediaColumns.MIME_TYPE,
+                            mimeType
+                        )
+                        put(
+                            MediaStore.MediaColumns.RELATIVE_PATH,
+                            context.getString(R.string.download_CloudGallery)
+                        )
                     }
+
+                    val resolver = context.contentResolver
+
+                    val uri = resolver.insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        contentValues
+                    )
+                    if (uri != null) {
+                        inStream.use {
+                            resolver.openOutputStream(uri)?.use { outStream ->
+                                inStream.copyTo(outStream)
+                            }
+                        }
+                        val localId = uri.lastPathSegment ?: continue
+                        photosToInsert.add(
+                            Photo(
+                                localId = localId,
+                                remoteId = remotePhoto.remoteId,
+                                photoType = remotePhoto.photoType,
+                                pathUri = uri.toString(),
+                                contentHash = contentHash,
+                                uploadStatus = "DONE",
+                                deviceId = deviceId
+                            )
+                        )
+                    }
+                }
                 DbHolder.database.photoDao().insertPhotos(*photosToInsert.toTypedArray())
                 Result.success()
             } catch (e: Exception) {

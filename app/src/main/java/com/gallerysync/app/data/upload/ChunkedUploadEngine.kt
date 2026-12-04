@@ -380,7 +380,7 @@ class ChunkedUploadEngine(
         }
 
         val metadata = source.getMetadata()
-        val fileSize = if (metadata.fileSize > 0L) metadata.fileSize else photo.duration ?: 0L
+        val fileSize = metadata.fileSize
         require(fileSize > 0L) { "Invalid file size for chunking: $fileSize" }
 
         val backupId = UUID.randomUUID().toString().replace("-", "").substring(0, 12)

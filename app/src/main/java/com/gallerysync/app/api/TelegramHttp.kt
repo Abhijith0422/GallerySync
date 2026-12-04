@@ -1,4 +1,4 @@
-﻿package com.gallerysync.app.api
+package com.gallerysync.app.api
 
 import android.util.Log
 import com.gallerysync.app.data.localdb.Preferences
@@ -56,8 +56,12 @@ object TelegramHttp {
                     }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "validateChat failed", e)
-                Pair(false, "Exception: ${e.stackTraceToString()}")
+                val token = Preferences.getEncryptedString(Preferences.botToken, "")
+                val safeMsg = (e.message ?: e::class.java.simpleName).let { msg ->
+                    if (token.isNotBlank()) msg.replace(token, "[REDACTED]") else msg
+                }
+                Log.w(TAG, "validateChat failed: $safeMsg")
+                Pair(false, "Exception: $safeMsg")
             }
         }
     }

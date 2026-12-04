@@ -152,6 +152,9 @@ object ImageLoaderModule {
     fun clearMemoryCaches() {
         remoteImageLoader.memoryCache?.clear()
         thumbnailImageLoader.memoryCache?.clear()
+        if (::defaultImageLoader.isInitialized) {
+            defaultImageLoader.memoryCache?.clear()
+        }
     }
 
     @coil.annotation.ExperimentalCoilApi

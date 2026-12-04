@@ -202,9 +202,10 @@ object Preferences {
     private lateinit var preferences: SharedPreferences
     private lateinit var encryptedPreferences: SharedPreferences
 
-    private val observableStringPreferences = mutableMapOf<String, MutableStateFlow<String>>()
-    private lateinit var preferenceChangeListener: SharedPreferences.OnSharedPreferenceChangeListener
+    private val observableStringPreferences = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<String>>()
+    private var preferenceChangeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
+    @Synchronized
     fun init(context: Context) {
         try {
             preferences = context.getSharedPreferences(prefFile, Context.MODE_PRIVATE)
@@ -220,21 +221,25 @@ object Preferences {
             migrateToEncrypted(preferences.all.filterKeys { it == botToken || it == channelId })
 
             // Initialize StateFlows with current values for observable keys
-            observableStringPreferences[glideSelectionBehaviorKey] = MutableStateFlow(getString(glideSelectionBehaviorKey, "Fixed"))
+            observableStringPreferences.putIfAbsent(
+                glideSelectionBehaviorKey,
+                MutableStateFlow(getString(glideSelectionBehaviorKey, "Fixed"))
+            )
 
-            // Register a listener for SharedPreferences changes to update StateFlows
-            // Store the listener reference to prevent garbage collection
-            preferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { sharedPreferences, key ->
+            // Unregister any previous listener if init() is called multiple times
+            preferenceChangeListener?.let {
+                preferences.unregisterOnSharedPreferenceChangeListener(it)
+            }
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { sharedPreferences, key ->
                 when (key) {
                     glideSelectionBehaviorKey -> {
-                        // Use the correct default value when updating the flow
                         val newValue = sharedPreferences.getString(key, "Fixed") ?: "Fixed"
                         observableStringPreferences[key]?.update { newValue }
                     }
-                    // Handle other observable keys here if needed
                 }
             }
-            preferences.registerOnSharedPreferenceChangeListener(preferenceChangeListener)
+            preferenceChangeListener = listener
+            preferences.registerOnSharedPreferenceChangeListener(listener)
 
         } catch (e: Throwable) {
             if (isTestEnvironment()) {

@@ -218,26 +218,26 @@ object BotApi {
                     .post(bodyBuilder.build())
                     .build()
 
-                val okResponse = httpClient.newCall(request).execute()
-                val bodyString = okResponse.body?.string()
+                httpClient.newCall(request).execute().use { okResponse ->
+                    val bodyString = okResponse.body?.string()
 
-                if (!okResponse.isSuccessful) {
-                    Log.e(TAG, "❌ sendDocumentMultipart: HTTP ${okResponse.code}: $bodyString")
-                    val errorBody = okResponse.body?.let {
-                        okhttp3.ResponseBody.create("application/json".toMediaType(), bodyString ?: "")
+                    if (!okResponse.isSuccessful) {
+                        Log.e(TAG, "❌ sendDocumentMultipart: HTTP ${okResponse.code}: $bodyString")
+                        val errorBody = (bodyString ?: """{"ok":false,"description":"HTTP ${okResponse.code}"}""")
+                            .toResponseBody("application/json".toMediaType())
+                        val retrofitResponse = retrofit2.Response.error<Response<Message>?>(
+                            okResponse.code,
+                            errorBody
+                        )
+                        return@withContext Pair(retrofitResponse, null)
                     }
-                    val retrofitResponse = retrofit2.Response.error<Response<Message>?>(
-                        okResponse.code,
-                        errorBody ?: okhttp3.ResponseBody.create("application/json".toMediaType(), """{"ok":false,"description":"HTTP ${okResponse.code}"}""")
-                    )
-                    return@withContext Pair(retrofitResponse, null)
-                }
 
-                val type = object : TypeToken<Response<Message>>() {}.type
-                val apiResponse = gson.fromJson<Response<Message>>(bodyString, type)
-                @Suppress("UNCHECKED_CAST")
-                val retrofitResponse = retrofit2.Response.success<Response<Message>?>(apiResponse as Response<Message>?)
-                Pair(retrofitResponse, null)
+                    val type = object : TypeToken<Response<Message>>() {}.type
+                    val apiResponse = gson.fromJson<Response<Message>>(bodyString, type)
+                    @Suppress("UNCHECKED_CAST")
+                    val retrofitResponse = retrofit2.Response.success<Response<Message>?>(apiResponse as Response<Message>?)
+                    Pair(retrofitResponse, null)
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "❌ sendDocumentMultipart: Exception", e)
                 Pair(null, e)
@@ -406,24 +406,25 @@ object BotApi {
                     .post(bodyBuilder.build())
                     .build()
 
-                val okResponse = httpClient.newCall(request).execute()
-                val bodyString = okResponse.body?.string()
+                httpClient.newCall(request).execute().use { okResponse ->
+                    val bodyString = okResponse.body?.string()
 
-                if (!okResponse.isSuccessful) {
-                    Log.e(TAG, "❌ sendVideoMultipart: HTTP ${okResponse.code}: $bodyString")
-                    val errorBody = (bodyString ?: "").toResponseBody("application/json".toMediaType())
-                    val retrofitResponse = retrofit2.Response.error<Response<Message>?>(
-                        okResponse.code,
-                        errorBody
-                    )
-                    return@withContext Pair(retrofitResponse, null)
+                    if (!okResponse.isSuccessful) {
+                        Log.e(TAG, "❌ sendVideoMultipart: HTTP ${okResponse.code}: $bodyString")
+                        val errorBody = (bodyString ?: "").toResponseBody("application/json".toMediaType())
+                        val retrofitResponse = retrofit2.Response.error<Response<Message>?>(
+                            okResponse.code,
+                            errorBody
+                        )
+                        return@withContext Pair(retrofitResponse, null)
+                    }
+
+                    val type = object : TypeToken<Response<Message>>() {}.type
+                    val apiResponse = gson.fromJson<Response<Message>>(bodyString, type)
+                    @Suppress("UNCHECKED_CAST")
+                    val retrofitResponse = retrofit2.Response.success<Response<Message>?>(apiResponse as Response<Message>?)
+                    Pair(retrofitResponse, null)
                 }
-
-                val type = object : TypeToken<Response<Message>>() {}.type
-                val apiResponse = gson.fromJson<Response<Message>>(bodyString, type)
-                @Suppress("UNCHECKED_CAST")
-                val retrofitResponse = retrofit2.Response.success<Response<Message>?>(apiResponse as Response<Message>?)
-                Pair(retrofitResponse, null)
             } catch (e: Exception) {
                 Log.e(TAG, "❌ sendVideoMultipart: Exception", e)
                 Pair(null, e)

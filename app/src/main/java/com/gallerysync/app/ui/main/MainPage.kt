@@ -236,22 +236,20 @@ fun MainPage(viewModel: MainViewModel = screenScopedViewModel()) {
 
     LaunchedEffect(viewModel) {
         WorkModule.SyncMediaStore.enqueueInstant()
-        scope.launch {
-            WorkModule.observeWorkerByName(SYNC_MEDIA_STORE_WORK)
-                .collectLatest {
-                    it.firstOrNull()?.let { workInfo ->
-                        when (workInfo.state) {
-                            WorkInfo.State.RUNNING -> viewModel.updateSyncState(SyncState.SYNCING)
-                            WorkInfo.State.SUCCEEDED -> {
-                                viewModel.updateSyncState(SyncState.IDLE)
-                                WorkModule.SyncMediaStore.enqueuePeriodic()
-                            }
-
-                            else -> viewModel.updateSyncState(SyncState.IDLE)
+        WorkModule.observeWorkerByName(SYNC_MEDIA_STORE_WORK)
+            .collectLatest {
+                it.firstOrNull()?.let { workInfo ->
+                    when (workInfo.state) {
+                        WorkInfo.State.RUNNING -> viewModel.updateSyncState(SyncState.SYNCING)
+                        WorkInfo.State.SUCCEEDED -> {
+                            viewModel.updateSyncState(SyncState.IDLE)
+                            WorkModule.SyncMediaStore.enqueuePeriodic()
                         }
+
+                        else -> viewModel.updateSyncState(SyncState.IDLE)
                     }
                 }
-        }
+            }
     }
 
     SharedTransitionLayout {
@@ -969,13 +967,24 @@ fun SelectionTopAppBar(
                                     onClick = {
                                         showExtraActions = false
                                         scope.launch(Dispatchers.IO) {
-                                            val urisToDelete = selectedPhotos.map { id ->
-                                                ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toLong())
+                                            val photoDao = DbHolder.database.photoDao()
+                                            val urisToDelete = selectedPhotos.mapNotNull { id ->
+                                                val dbPhoto = photoDao.getByLocalId(id)
+                                                if (dbPhoto != null && dbPhoto.pathUri.isNotBlank()) {
+                                                    android.net.Uri.parse(dbPhoto.pathUri)
+                                                } else {
+                                                    id.toLongOrNull()?.let { numId ->
+                                                        ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, numId)
+                                                    }
+                                                }
                                             }
+                                            if (urisToDelete.isEmpty()) return@launch
                                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) { // Android 11+
                                                 val pendingIntent = MediaStore.createDeleteRequest(context.contentResolver, urisToDelete)
                                                 val intentSenderRequest = IntentSenderRequest.Builder(pendingIntent.intentSender).build()
-                                                deleteRequestLauncher.launch(intentSenderRequest)
+                                                withContext(Dispatchers.Main) {
+                                                    deleteRequestLauncher.launch(intentSenderRequest)
+                                                }
                                             } else {
                                                 // Fallback for older Android versions
                                                 try {

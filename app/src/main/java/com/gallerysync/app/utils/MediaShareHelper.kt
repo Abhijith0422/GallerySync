@@ -141,11 +141,12 @@ object MediaShareHelper {
                     }
                 }
 
-                // Step B: Check stream cache (for video streaming chunks)
-                if (!fileReady) {
+                // Step B: Check stream cache only for non-chunked files (chunked .bin files are partial segments)
+                if (!fileReady && !isVideo) {
                     val streamCacheDir = File(context.cacheDir, "stream_cache")
                     val matchingCached = streamCacheDir.listFiles { _, name ->
-                        name.contains(remoteId) || name.contains(photo.localId)
+                        (remoteId.isNotBlank() && name.contains(remoteId)) ||
+                        (photo.localId.isNotBlank() && name.contains(photo.localId))
                     }?.firstOrNull { it.length() > 0 }
 
                     if (matchingCached != null && matchingCached.exists()) {

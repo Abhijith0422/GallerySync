@@ -626,42 +626,6 @@ fun SettingsScreen(modifier: Modifier = Modifier.clip(RoundedCornerShape(32.dp))
                     }
 
                     SettingsDialogItem(
-                        icon = Icons.Rounded.Sync,
-                        title = "Sync Scope",
-                        subtitle = "Choose what media to backup automatically",
-                        currentValue = currentSyncMode,
-                        options = listOf("All photos" to Preferences.SYNC_MODE_ALL, "Only new photos" to Preferences.SYNC_MODE_NEW_ONLY),
-                        enabled = isAutoPhotoBackupEnabled,
-                        onValueChange = { value ->
-                            if (value == Preferences.SYNC_MODE_NEW_ONLY) {
-                                val now = System.currentTimeMillis()
-                                Preferences.setSyncMode(Preferences.SYNC_MODE_NEW_ONLY)
-                                Preferences.setSyncNewOnlyTimestamp(now)
-                                currentSyncMode = "Only new photos"
-                                scope.launch(Dispatchers.IO) {
-                                    try {
-                                        WorkManager.getInstance(context).cancelAllWorkByTag("manual_backup")
-                                        WorkManager.getInstance(context).cancelAllWorkByTag("instant_upload")
-                                    } catch (_: Exception) {}
-                                    WorkModule.PeriodicBackup.cancel()
-                                    UploadQueueRepository.clearActiveQueue()
-                                    WorkModule.PeriodicBackup.enqueue(forceUpdate = true, onlySchedule = true)
-                                }
-                                scope.launch { context.toastFromMainThread("Queue cleared. Only new photos will sync.") }
-                            } else {
-                                Preferences.setSyncMode(Preferences.SYNC_MODE_ALL)
-                                Preferences.setSyncNewOnlyTimestamp(0L)
-                                currentSyncMode = "All photos"
-                                scope.launch(Dispatchers.IO) {
-                                    val released = DbHolder.database.photoDao().releaseAllHoldingToPending()
-                                    WorkModule.PeriodicBackup.enqueue(forceUpdate = true)
-                                }
-                                scope.launch { context.toastFromMainThread("Syncing all photos enabled.") }
-                            }
-                        }
-                    )
-
-                    SettingsDialogItem(
                         icon = Icons.Rounded.AccessTime,
                         title = stringResource(R.string.backup_interval),
                         subtitle = "How often to backup photos",

@@ -118,24 +118,25 @@ fun PhotoView(
     val context = LocalContext.current
     var showUi by showUiState()
     val scope = rememberCoroutineScope()
-    val isOnlyOnDevice = rememberSaveable { photo.remoteId == null }
-    var photoUploadState by rememberSaveable {
+    val photoStateKey = photo.remoteId ?: photo.localId
+    val isOnlyOnDevice = rememberSaveable(photoStateKey) { photo.remoteId == null }
+    var photoUploadState by rememberSaveable(photoStateKey) {
         mutableStateOf(
             if (isOnlyOnDevice) UploadState.NOT_UPLOADED else UploadState.UPLOADED
         )
     }
     
     // Download state for remote photos
-    val isAlreadyOnDevice = rememberSaveable { photo.remoteId != null && !isOnlyRemote }
-    var photoDownloadState by rememberSaveable {
+    val isAlreadyOnDevice = rememberSaveable(photoStateKey) { photo.remoteId != null && !isOnlyRemote }
+    var photoDownloadState by rememberSaveable(photoStateKey) {
         mutableStateOf(
             if (isAlreadyOnDevice) DownloadState.DOWNLOADED else DownloadState.NOT_DOWNLOADED
         )
     }
     
     // Dialog state for download confirmation when photo exists
-    var showDownloadDialog by rememberSaveable { mutableStateOf(false) }
-    var existingPhotoPath by rememberSaveable { mutableStateOf("") }
+    var showDownloadDialog by rememberSaveable(photoStateKey) { mutableStateOf(false) }
+    var existingPhotoPath by rememberSaveable(photoStateKey) { mutableStateOf("") }
 
     // Media type and local URI resolution for video playback
     val isVideoSync = remember(photo) { photo.isVideoMedia }
@@ -387,9 +388,6 @@ fun PhotoView(
 
     androidx.compose.runtime.LaunchedEffect(coordinator, isCurrentPage) {
         coordinator?.onPageSelected(isCurrentPage)
-        if (isCurrentPage) {
-            coordinator?.player?.play()
-        }
     }
 
     val activePlayer = coordinator?.player
@@ -401,8 +399,8 @@ fun PhotoView(
 
 
     val view = LocalView.current
-    if (!view.isInEditMode) {
-        DisposableEffect(Unit) {
+    if (!view.isInEditMode && isCurrentPage) {
+        DisposableEffect(isCurrentPage) {
             val insetsController = WindowCompat.getInsetsController(window, view)
             insetsController.isAppearanceLightStatusBars = false
             insetsController.hide(WindowInsetsCompat.Type.systemBars())
